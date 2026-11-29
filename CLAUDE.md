@@ -133,13 +133,12 @@ Tất cả nằm trong [`sanity_and_eda_suite.py`](file:///d:/Github/ai%20biet/S
 
 ## 🎯 8. KẾ HOẠCH HÀNH ĐỘNG TIẾP THEO (NEXT PRIORITIES)
 
-Trạng thái và việc dở dang mới nhất luôn ở **mục cuối của file mới nhất trong `docs/worklog/`** — đọc trước khi làm tiếp. Tóm tắt (26/11 tối):
+Trạng thái và việc dở dang mới nhất luôn ở **mục cuối của file mới nhất trong `docs/worklog/`** (có hướng dẫn từng bước kèm lệnh) — đọc trước khi làm tiếp. Tóm tắt (29/11):
 
-1. Đo lại mốc FLEURS-only: `bash run.sh eval-bridge checkpoints/bridge_vien_mas-best.pth,checkpoints/bridge_vien_mas-last.pth` (64 câu, seed cố định, CI 95%).
-2. EDA: `bash run.sh eda` → `bash run.sh upload`; kiểm tra % audio > 12 s (bị cắt khi train).
-3. S2TT-BLEU của PhoWhisper + NLLB (cận trên).
-4. Thêm PhoST cho Stage 2 (EXP05), so với mốc bước 1; Stage 2 trên FLEURS đã bão hòa (BLEU ~18–21) và overfit.
-5. Benchmark Case 4 so với baseline trên FLEURS test, kèm CI: `bash run.sh eval all both 30`.
-6. Gia hạn token rclone ~30/11, thu hồi token đã lộ.
+1. Train lại Stage 2 không cắt audio: `bash run.sh start bridge_vien_mas_fix --fresh` (`max_audio_sec: 30`, `skip_long_target: true`).
+2. So mốc cũ/mới: `bash run.sh eval-bridge checkpoints/bridge_vien_mas-best.pth,checkpoints/bridge_vien_mas_fix-best.pth`.
+3. Benchmark 50 câu FLEURS test (mặc định `--max-sec 40`, ITN số bật): Case 4 (`--bridge-ckpt …_fix-best.pth --num-steps 32`) và Case 5.
+4. Sau đó: PhoST cho Stage 2 (EXP05), fine-tune lệch train/suy luận, tập test ngoài miền.
 
-Lệnh tiện ích: đo sàn Cond `bash run.sh floor 40`; xem lịch sử BLEU trong checkpoint mà không động vào job: tải `-last.pth` về `/tmp/peek` và đọc `history`.
+Mốc 29/11 (50 câu test, cách đo cũ cắt 15 s): Seamless ASR-BLEU 23.75 (S2TT 23.7, SECS 0.73, RTF 0.13); Case 4 ASR-BLEU 11.99 (S2TT 18.6, SECS 0.71, RTF 0.066).
+Lưu ý: nhánh local trên Windows có thể tên `main` → push bằng `git push origin HEAD:s2st-vi-en`; không commit `RUN_GUIDE.md` (chứa secret).
