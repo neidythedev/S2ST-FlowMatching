@@ -135,8 +135,13 @@ case "$ACTION" in
         if [ -f "tools/setup_rclone.py" ] && [ -f ".env" ] && [ ! -f "$HOME/.config/rclone/rclone.conf" ]; then
             python tools/setup_rclone.py >/dev/null 2>&1 || true
         fi
-        rclone copy "gdrive:runs/${EXP_NAME}/checkpoints/" checkpoints/ -P || true
-        echo "✓ Khôi phục Checkpoints thành công từ Google Drive!"
+        if rclone copy "gdrive:runs/${EXP_NAME}/checkpoints/" checkpoints/ -P; then
+            echo "✓ Khôi phục Checkpoints thành công từ Google Drive!"
+        else
+            echo "❌ KHÔNG tải được checkpoint từ Drive. Nếu lỗi 'invalid_grant' / 'Token has been expired or revoked':"
+            echo "   token rclone hết hạn -> làm theo RCLONE_RECONNECT.md rồi 'bash run.sh rclone-token <chuỗi eyJ0b2tlbi...>'"
+            exit 1
+        fi
         ;;
 
     upload)
