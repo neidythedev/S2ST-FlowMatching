@@ -64,7 +64,8 @@ data:
   tgt_lang: "en_us"
   sample_rate_src: 16000
   sample_rate_tgt: 24000
-  max_audio_sec: 12.0
+  max_audio_sec: 30.0        # 29/11: 12 s cắt 25.6% audio Anh train nhưng giữ cả câu -> căn chỉnh/c* sai cho câu dài
+  skip_long_target: true     # audio Anh > max_audio_sec: BỎ cặp thay vì cắt (FLEURS En train: < 1% dài hơn 30 s)
   streaming: true
 
 paths:

@@ -1260,8 +1260,10 @@ def unit_ids_from_text(text):
 class RealStreamingSpeechPipeline:
     """Nạp dữ liệu âm thanh thật trực tuyến Vi-En với căn chỉnh song song bằng trường 'id' (FLoRes)."""
     def __init__(self, split='train', max_sec=12.0, src_lang='vi_vn', tgt_lang='en_us',
-                 allow_synthetic=False, max_pairs=None):
+                 allow_synthetic=False, max_pairs=None, skip_long=False):
         self.split = split
+        self.skip_long = bool(skip_long)     # True: bỏ cặp có audio Anh > max_sec (thay vì cắt)
+        self.n_skipped_long = 0
         self.max_sec = max_sec
         self.src_lang = src_lang
         self.tgt_lang = tgt_lang
@@ -1360,10 +1362,10 @@ class RealStreamingSpeechPipeline:
             random.shuffle(self._parallel_pairs)
             self._pair_index = 0
 
-    def _extract_audio_tensor(self, audio_data):
+    def _extract_audio_tensor(self, audio_data, truncate=True):
         import io
         import soundfile as sf
-        limit = int(16000 * self.max_sec) if self.max_sec else None
+        limit = int(16000 * self.max_sec) if (self.max_sec and truncate) else None
         if isinstance(audio_data, dict):
             if "bytes" in audio_data and audio_data["bytes"]:
                 arr, sr = sf.read(io.BytesIO(audio_data["bytes"]))
@@ -1398,7 +1400,12 @@ class RealStreamingSpeechPipeline:
                 self._pair_index += 1
                 try:
                     w_src = self._extract_audio_tensor(item_src['audio'])
-                    w_tgt = self._extract_audio_tensor(item_tgt['audio'])
+                    w_tgt = self._extract_audio_tensor(item_tgt['audio'], truncate=not self.skip_long)
+                    if self.skip_long and self.max_sec and w_tgt.shape[-1] > int(16000 * self.max_sec):
+                        # Audio Anh dài hơn giới hạn: BỎ cặp (cắt audio mà giữ cả câu văn bản làm sai căn chỉnh,
+                        # c*, Mel — 29/11: 25.6% audio Anh train FLEURS > 12 s bị cắt)
+                        self.n_skipped_long += 1
+                        continue
                 except Exception as ex:
                     # Cặp lỗi giải mã -> bỏ qua, lấy cặp kế tiếp (KHÔNG bịa dữ liệu giả)
                     n_errors += 1
@@ -1824,8 +1831,9 @@ def main():
                            has_teacher, device, dtype)
         return
 
+    skip_long = bool(cfg["data"].get("skip_long_target", False))
     data_pipeline = RealStreamingSpeechPipeline(
-        split='train', max_sec=max_sec, src_lang=src_l, tgt_lang=tgt_l,
+        split='train', max_sec=max_sec, src_lang=src_l, tgt_lang=tgt_l, skip_long=skip_long,
         allow_synthetic=args.smoke_test,
         max_pairs=None if (args.overfit_16 or args.sanity_check or args.smoke_test or args.eval_ckpt) else train_cfg.get("max_train_pairs", 4000))
 
@@ -2070,6 +2078,7 @@ def main():
     # ---- Tập validation CỐ ĐỊNH (FLEURS validation, cùng t / x0 mỗi epoch) -> chọn best khách quan ----
     val_pairs = 4 if args.smoke_test else int(train_cfg.get("val_pairs", 16))
     val_pipeline = RealStreamingSpeechPipeline(split='validation', max_sec=max_sec, src_lang=src_l, tgt_lang=tgt_l,
+                                               skip_long=skip_long,
                                                allow_synthetic=args.smoke_test)
     val_set = []
     g = torch.Generator(device="cpu").manual_seed(1234)
@@ -2232,7 +2241,9 @@ def main():
 
         avg_loss = epoch_loss / max(1, steps_per_epoch)
         elapsed = time.time() - t0
-        print(f"==> Hoàn tất Epoch {epoch:02d} trong {elapsed:.1f}s | Avg Train Loss: {avg_loss:.4f}")
+        skip_s = (f" | bỏ {data_pipeline.n_skipped_long} cặp audio Anh > {max_sec:.0f}s (cộng dồn)"
+                  if getattr(data_pipeline, "skip_long", False) else "")
+        print(f"==> Hoàn tất Epoch {epoch:02d} trong {elapsed:.1f}s | Avg Train Loss: {avg_loss:.4f}{skip_s}")
 
         data_pipeline.shuffle()
 

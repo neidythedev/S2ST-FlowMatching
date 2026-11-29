@@ -649,12 +649,28 @@ def load_mt_model(mt_choice, device):
     print("[Lỗi MT] Không nạp được bất kỳ mô hình MT nào!")
     return None, None, "none"
 
+# Chuẩn hóa ngược (ITN) lời chép ASR tiếng Việt trước khi dịch máy: "một nghìn tám trăm tám mươi chín" -> "1889".
+# Áp dụng cho MỌI hệ dùng ASR Việt + MT (Case 0, 6/7 ba bước, Case 4) để so sánh công bằng. Tắt: --no-vi-itn
+VI_ITN = True
+
+
+def apply_vi_itn(text):
+    if not VI_ITN or not text:
+        return text
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+        from vi_textnorm import vi_words_to_digits
+        return vi_words_to_digits(text)
+    except Exception:
+        return text
+
+
 def translate_text_vi2en(mt_tok, mt_mod, mt_flavor, vi_text, device):
     """Thực hiện dịch câu tiếng Việt sang tiếng Anh với hỗ trợ VinAI, NLLB hoặc Opus-MT."""
     if mt_tok is None or mt_mod is None or not vi_text:
         return "hello world"
 
-    clean_text = str(vi_text).strip()
+    clean_text = apply_vi_itn(str(vi_text).strip())
     if not clean_text:
         return "hello world"
 
@@ -800,6 +816,7 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
                 except Exception:
                     ids_asr = sem_asr.generate(feats_asr, max_new_tokens=128)
                 asr_vi_hyp = sem_asr_proc.tokenizer.batch_decode(ids_asr, skip_special_tokens=True)[0].strip()
+                asr_vi_hyp = apply_vi_itn(asr_vi_hyp)
                 mt_en_hyp = sem_src.translate([asr_vi_hyp or "."])[0]
                 if sem_cfg.get("unit", "token") == "char":
                     h_sem, l_sem = sem_src.char_states([asr_vi_hyp or "."], [mt_en_hyp])
@@ -2141,8 +2158,11 @@ def main():
                         help="Thư mục xuất file âm thanh và báo cáo")
     parser.add_argument("--num-steps", type=int, default=25,
                         help="Số bước ODE của CFM (mặc định 25)")
-    parser.add_argument("--max-sec", type=float, default=15.0,
-                        help="Độ dài tối đa của file âm thanh (giây).")
+    parser.add_argument("--max-sec", type=float, default=40.0,
+                        help="Độ dài tối đa của file âm thanh (giây). 40 = không cắt câu nào của FLEURS test (dài nhất 38 s); "
+                             "trước 29/11 mặc định 15 -> cắt cụt ~1/3 câu Việt, mọi hệ bị dịch thiếu.")
+    parser.add_argument("--no-vi-itn", action="store_true",
+                        help="Tắt chuẩn hóa ngược số (chữ -> chữ số) trên lời chép ASR Việt trước khi dịch.")
     parser.add_argument("--s2tt-mode", type=str, default="both", choices=["2step", "3step", "both"],
                         help="Phương thức dịch thuật: '2step' (Whisper task=translate), '3step' (PhoWhisper + MT), hoặc 'both' (cả 2 chế độ)")
     parser.add_argument("--s2tt-models", type=str, default=DEFAULT_2STEP_MODELS,
@@ -2156,6 +2176,9 @@ def main():
     parser.add_argument("--mt-model", type=str, default="auto", choices=["auto", "vinai", "nllb", "opus"],
                         help="Mô hình dịch máy (MT) cho 3-step & Case 0: 'vinai' (vinai/vinai-translate-vi2en-v2 SOTA), 'nllb' (facebook/nllb-200-distilled-600M), 'opus', hoặc 'auto' (ưu tiên VinAI -> NLLB)")
     args = parser.parse_args()
+    global VI_ITN
+    VI_ITN = not args.no_vi_itn
+    print(f"ℹ️ Chuẩn hóa ngược số trên lời chép ASR Việt (ITN): {'BẬT' if VI_ITN else 'tắt'} | cắt audio ở {args.max_sec:.0f} s")
 
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
