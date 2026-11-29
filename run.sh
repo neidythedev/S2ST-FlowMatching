@@ -181,14 +181,16 @@ case "$ACTION" in
         # Chỉ đánh giá checkpoint Stage 2 (không train). VD:
         #   bash run.sh eval-bridge checkpoints/bridge_vien_mas-best.pth,checkpoints/bridge_vien_mas-last.pth
         pip uninstall torchaudio -y >/dev/null 2>&1 || true
-        python -u train_bridge.py --config configs/stage2_bridge_sem.yaml --eval-ckpt "${2:-checkpoints/bridge_vien_mas-best.pth}"
+        mkdir -p logs
+        python -u train_bridge.py --config configs/stage2_bridge_sem.yaml --eval-ckpt "${2:-checkpoints/bridge_vien_mas-best.pth}" 2>&1 | tee -a logs/eval_bridge.log
         ;;
 
     eda)
         # EDA FLEURS Vi->En: ảnh PNG + summary.md ở outputs/eda/. VD: bash run.sh eda | bash run.sh eda --quick
         pip uninstall torchaudio -y >/dev/null 2>&1 || true
         pip install "datasets<4.0.0" soundfile matplotlib sentencepiece -q 2>/dev/null || true
-        python -u tools/eda_s2st.py "${@:2}"
+        mkdir -p logs
+        python -u tools/eda_s2st.py "${@:2}" 2>&1 | tee -a logs/eda.log
         echo "👉 Đẩy ảnh lên GitHub để phân tích: bash run.sh upload"
         ;;
 
