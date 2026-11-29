@@ -1169,8 +1169,14 @@ def load_stage2_into(model, ckpt_path, device):
     bt = meta.get("bridge_type", "cross")
     if bt == "mas":
         ref_b = model.bridge
+        cvm = int(meta.get("bridge_char_vocab", 0))
+        # Lấy số chiều đầu vào từ TRỌNG SỐ đã lưu: meta 'bridge_in_dim' = src_proj.in_features (đã bỏ cột id ký tự),
+        # còn MASBridge(in_dim) nhận số chiều GỒM cột id -> dùng meta trực tiếp bị lệch 1 (29/11: 1024 vs 1023).
+        w_src = ck["model_state_dict"].get("bridge.src_proj.weight")
+        if w_src is not None:
+            bi = int(w_src.shape[1]) + (1 if cvm > 0 else 0)
         model.bridge = MASBridge(in_dim=bi, hidden_dim=ref_b.hidden_dim,
-                                 char_vocab=int(meta.get("bridge_char_vocab", 0)),
+                                 char_vocab=cvm,
                                  align_on=meta.get("mas_align_on", "cond"),
                                  dp_spk_dim=int(meta.get("dp_spk_dim", 0))).to(device=ref.device, dtype=ref.dtype)
     elif (qm != model.bridge.query_mode or nm != model.bridge.norm_mode or cv != model.bridge.ctc_vocab
