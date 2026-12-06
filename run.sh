@@ -93,7 +93,7 @@ case "$ACTION" in
         nohup python -u "$SCRIPT" \
             --config "$CONFIG" \
             --exp-name "$EXP_NAME" \
-            $EXTRA_ARGS "${PASS_ARGS[@]}" \
+            $EXTRA_ARGS ${PASS_ARGS[@]+"${PASS_ARGS[@]}"} \
             > "$LOG_FILE" 2>&1 &
         
         echo $! > "$PID_FILE"
