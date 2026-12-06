@@ -78,6 +78,8 @@ case "$ACTION" in
             CONFIG="configs/stage2_bridge.yaml"
             # Tên thí nghiệm có "sem" hoặc "mas" -> bản hai lượt (nguồn ngữ nghĩa NLLB + MAS)
             if [[ "$EXP_NAME" == *"sem"* || "$EXP_NAME" == *"mas"* ]]; then CONFIG="configs/stage2_bridge_sem.yaml"; fi
+            # Tên có "cv27" -> thêm dữ liệu huybik/en-vi-speech (Common Voice 27) cho Stage 2 (EXP05)
+            if [[ "$EXP_NAME" == *"cv27"* ]]; then CONFIG="configs/stage2_bridge_sem_cv27.yaml"; fi
         fi
 
         echo "🚀 Đang khởi chạy '$EXP_NAME' (Script: $SCRIPT, Config: $CONFIG)..."

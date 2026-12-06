@@ -1,0 +1,82 @@
+# ==============================================================================
+# CẤU HÌNH STAGE 2 "HAI LƯỢT" (NGỮ NGHĨA) + DỮ LIỆU CV27 (EXP05): NLLB decoder -> Bridge -> c -> CFM
+# Bản trực tiếp (stage2_bridge.yaml) thất bại 26/11: ~2.9k cặp không đủ để Bridge tự học dịch
+# (Cond kẹt mốc trung bình, CTC kẹt mức tần suất ký tự, ASR-BLEU 0). Ở đây kiến thức dịch lấy từ NLLB pretrain.
+# Tuân thủ quy chuẩn SKILL2.md cho Molab GPU Runtime
+# ==============================================================================
+
+model:
+  whisper_model: "vinai/PhoWhisper-small" # PhoWhisper-small tối ưu cho nhận diện đặc trưng âm học tiếng Việt (WER 9.0% vs 20.6% Whisper-small)
+  encoder_dim: 768
+  bridge_dim: 512
+  bridge_layers: 6
+  bridge_heads: 8
+  bridge_query_mode: "interp"   # interp (query = nguồn nội suy + vị trí tương đối) | learned (cũ, ablation)
+  bridge_norm: "prenorm_skip"   # prenorm_skip (pre-norm + đường tắt query->đầu ra) | postnorm (cũ: sụp về hằng số theo thời gian)
+  bridge_type: "mas"            # mas = căn chỉnh token->frame bằng MAS + thời lượng theo token (Glow-TTS/Matcha-TTS)
+                                # cross = Bridge cũ (kéo giãn đều + cross-attention): kẹt val Cond 0.44 ngày 26/11
+  semantic:
+    alignment: "w2v"                              # w2v = forced alignment wav2vec2-base-960h (đóng băng, chỉ lúc train, như MFA của FastSpeech 2)
+                                                  # mas = MAS tự học (26/11: không hội tụ trên FLEURS nhiều giọng, 55-70% ký tự chỉ 1 frame)
+    aligner_model: "facebook/wav2vec2-base-960h"
+    dp_speaker: true                              # bộ dự đoán thời lượng nhận vector giọng (như VITS nhiều người nói)
+    align_on: "mel"                               # MAS căn theo: mel (Glow-TTS/Matcha-TTS) | cond (c*, kẹt 0.43 trên dữ liệu đầy đủ)
+    unit: "char"                                  # đơn vị MAS: char (~7 frame/ký tự, như Glow-TTS) | token (cả từ, overfit chỉ tới L1 0.31)
+    source: "nllb"                                # none = latent PhoWhisper (bản trực tiếp) | nllb = trạng thái ẩn decoder NLLB
+    model: "facebook/nllb-200-distilled-600M"     # đóng băng, d_model 1024
+    train_text: "ref"                             # câu Anh dùng để teacher-force lúc train: ref = tham chiếu FLEURS
+    eval_text: "mt"                               # ASR-BLEU: mt = NLLB tự dịch văn bản Việt (thực tế hơn) | ref = cận trên
+    dur_range: [4.0, 80.0]                        # frame Mel / token (~20-40); loss duration tính trên log
+  n_mels: 100
+  spk_dim: 192
+  decoder_hidden: 384
+  use_tone_head: false
+  num_tones: 0
+
+loss_weights:
+  cfm_weight: 1.0
+  dur_weight: 0.1
+  cond_weight: 1.0        # L1(Bridge, c*) — c* = cond_proj Stage 1 trên audio TIẾNG ANH đích (chưng cất)
+  ctc_weight: 0.0         # CTC phụ: Bridge dự đoán chuỗi KÝ TỰ tiếng Anh (FLEURS transcript) — không cần căn chỉnh frame.
+                          # Chỉ là loss lúc train (suy luận không cần text). 0 = tắt (bản 26/11 không CTC: Cond kẹt ở mốc trung bình)
+
+training:
+  batch_size: 8
+  gradient_accumulation_steps: 2
+  learning_rate: 2.0e-4
+  min_lr: 1.0e-5
+  weight_decay: 1.0e-4
+  epochs: 25              # "epoch" = steps_per_epoch bước (dữ liệu lớn, không duyệt hết mỗi epoch)
+  steps_per_epoch: 1000   # 25 x 1000 = 25k bước (~7 lượt FLEURS-only cũ); ~45 lượt qua 10 shard cv27 thì không tới
+  best_metric: asr_bleu   # chọn best theo ASR-BLEU (val loss tổng chọn nhầm epoch 2)
+  warmup_steps: 150
+  max_grad_norm: 1.0
+  bf16: true
+  save_interval_steps: 250
+  log_interval_steps: 20
+  val_pairs: 64           # tập validation CỐ ĐỊNH (FLEURS validation): val loss + ASR-BLEU (16 câu quá nhiễu, ±3-4 BLEU)
+  eval_asr_every: 5       # mỗi 5 epoch: ASR-BLEU nhanh trên tập val
+  max_train_pairs: 4000   # dùng toàn bộ cặp FLEURS train (trước chỉ 600)
+  sync_drive: true
+
+data:
+  dataset_name: "google/fleurs"
+  src_lang: "vi_vn"
+  tgt_lang: "en_us"
+  sample_rate_src: 16000
+  sample_rate_tgt: 24000
+  max_audio_sec: 30.0        # 29/11: 12 s cắt 25.6% audio Anh train nhưng giữ cả câu -> căn chỉnh/c* sai cho câu dài
+  skip_long_target: true     # audio Anh > max_audio_sec: BỎ cặp thay vì cắt (FLEURS En train: < 1% dài hơn 30 s)
+  # Dữ liệu thêm cho Stage 2 (EXP05): huybik/en-vi-speech, phần cv27 = Common Voice 27 tiếng Anh (audio THẬT) + bản dịch Việt.
+  # Mỗi shard ~6000 câu ~10.8 giờ. 10 shard ~108 giờ (gấp ~14 lần FLEURS). Chỉ dùng nghiên cứu, không phát tán lại.
+  fleurs_weight: 0.2          # tỉ lệ câu FLEURS trong mỗi batch (giữ miền đánh giá)
+  extra_sources:
+    - repo: "huybik/en-vi-speech"
+      source: "cv27"
+      shards: 10
+      weight: 0.8
+  streaming: true
+
+paths:
+  checkpoint_dir: "checkpoints"
+  log_dir: "logs"

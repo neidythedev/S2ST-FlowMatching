@@ -1439,6 +1439,166 @@ class RealStreamingSpeechPipeline:
             return pad_src, pad_tgt, transcripts, src_transcripts
         return pad_src, pad_tgt
 
+
+# ==============================================================================
+# 3b. NGUỒN DỮ LIỆU LỚN CHO STAGE 2: huybik/en-vi-speech (Common Voice 27 tiếng Anh + bản dịch Việt)
+# ==============================================================================
+def _resample_np_to_16k(x, sr):
+    """numpy float32 1D ở sr bất kỳ -> 16 kHz (polyphase nếu có scipy, không thì FFT)."""
+    import numpy as np
+    if sr == 16000:
+        return x.astype(np.float32)
+    try:
+        from math import gcd
+        from scipy.signal import resample_poly
+        g = gcd(int(sr), 16000)
+        return resample_poly(x, 16000 // g, int(sr) // g).astype(np.float32)
+    except Exception:
+        n = int(round(len(x) * 16000 / sr))
+        X = np.fft.rfft(x)
+        m = n // 2 + 1
+        Y = np.zeros(m, dtype=X.dtype)
+        Y[:min(m, len(X))] = X[:min(m, len(X))]
+        return (np.fft.irfft(Y, n) * (n / max(1, len(x)))).astype(np.float32)
+
+
+class HFEnViSpeechPipeline:
+    """Đọc streaming bộ huybik/en-vi-speech (chỉ phần cv27 = Common Voice 27 tiếng Anh, đọc câu ngắn giống FLEURS):
+    audio Anh THẬT + câu Anh + bản dịch Việt (LLM). Đủ cho Stage 2 bản ngữ nghĩa (Bridge học từ câu Anh + audio Anh;
+    câu Việt chỉ làm ngữ cảnh cho NLLB encoder). Audio Việt (tổng hợp) KHÔNG đọc ở đây.
+    Giải mã MP3 + resample ở luồng nền (hàng đợi) để không chặn vòng train. Hết dữ liệu -> đọc lại với seed mới.
+    Giấy phép: chỉ dùng nghiên cứu; Common Voice cấm phát tán lại -> không upload lại dữ liệu này."""
+    ROWS_PER_SHARD = 6000          # cv27: 522k dòng / 87 shard
+
+    def __init__(self, repo="huybik/en-vi-speech", source="cv27", shards=10, max_sec=30.0, min_sec=1.0,
+                 shuffle_buffer=2000, seed=0, prefetch=512, name=None):
+        self.repo, self.source, self.shards = repo, source, int(shards)
+        self.max_sec, self.min_sec = float(max_sec), float(min_sec)
+        self.shuffle_buffer, self.seed = int(shuffle_buffer), int(seed)
+        self.name = name or f"{repo}:{source}x{shards}"
+        self.files = [f"data/train/{source}-{i:05d}.parquet" for i in range(self.shards)]
+        self.n_rows_hint = self.ROWS_PER_SHARD * self.shards
+        self.n_skipped_long = 0
+        self.n_decode_errors = 0
+        self.passes = 0
+        import queue
+        import threading
+        self.q = queue.Queue(maxsize=int(prefetch))
+        self._stop = False
+        self._thread = threading.Thread(target=self._worker, daemon=True)
+        self._thread.start()
+        print(f"📡 Nguồn {self.name}: {self.shards} shard (~{self.n_rows_hint} câu, ~{self.shards * 10.8:.0f} giờ audio Anh), "
+              f"audio > {self.max_sec:.0f}s bị bỏ")
+
+    def _open(self, seed):
+        from datasets import load_dataset, Audio
+        kw = dict(data_files={"train": self.files}, split="train", streaming=True)
+        try:
+            ds = load_dataset(self.repo, columns=["id", "en_audio", "text_en", "text_vi", "en_duration_s"], **kw)
+        except Exception:
+            ds = load_dataset(self.repo, **kw)
+        try:
+            ds = ds.cast_column("en_audio", Audio(decode=False))
+        except Exception:
+            pass
+        if self.shuffle_buffer > 0:
+            ds = ds.shuffle(seed=seed, buffer_size=self.shuffle_buffer)
+        return ds
+
+    def _decode(self, audio):
+        import io
+        import numpy as np
+        import soundfile as sf
+        b = audio.get("bytes") if isinstance(audio, dict) else None
+        if not b:
+            raise ValueError("không có bytes audio")
+        arr, sr = sf.read(io.BytesIO(b), dtype="float32", always_2d=True)
+        return _resample_np_to_16k(arr.mean(axis=1), sr)
+
+    def _worker(self):
+        while not self._stop:
+            try:
+                ds = self._open(self.seed + self.passes)
+                for row in ds:
+                    if self._stop:
+                        return
+                    dur = float(row.get("en_duration_s") or 0.0)
+                    en, vi = (row.get("text_en") or "").strip(), (row.get("text_vi") or "").strip()
+                    if not en or not vi:
+                        continue
+                    if dur and (dur > self.max_sec or dur < self.min_sec):
+                        self.n_skipped_long += int(dur > self.max_sec)
+                        continue
+                    try:
+                        w = self._decode(row["en_audio"])
+                    except Exception:
+                        self.n_decode_errors += 1
+                        continue
+                    if len(w) > int(16000 * self.max_sec):
+                        self.n_skipped_long += 1
+                        continue
+                    self.q.put((torch.from_numpy(w), en, vi))
+                self.passes += 1
+                print(f"   🔁 [{self.name}] Đã đọc hết {self.shards} shard -> lượt {self.passes + 1}")
+            except Exception as e:
+                print(f"   ⚠️ [{self.name}] Lỗi đọc dữ liệu ({e}) — thử lại sau 10 s")
+                time.sleep(10)
+
+    def next_pair(self, timeout=600):
+        """-> (audio nguồn 16k, audio Anh 16k, câu Anh, câu Việt). Bản ngữ nghĩa không dùng audio nguồn (chỉ dùng văn
+        bản Việt) -> trả audio Anh làm chỗ giữ (placeholder) cho đúng giao diện."""
+        w, en, vi = self.q.get(timeout=timeout)
+        return w, w, en, vi
+
+
+class MixedPairPipeline:
+    """Trộn cặp (nguồn, đích, câu Anh, câu Việt) từ FLEURS (RealStreamingSpeechPipeline) và các nguồn lớn
+    (HFEnViSpeechPipeline) theo tỉ lệ; giao diện giống RealStreamingSpeechPipeline cho vòng train."""
+
+    def __init__(self, sources, weights, names, seed=0):
+        total = float(sum(weights))
+        self.sources, self.weights, self.names = sources, [w / total for w in weights], names
+        self.rng = random.Random(seed)
+        self.counts = [0] * len(sources)
+        self.last_src_lengths, self.last_tgt_lengths = [], []
+        self.skip_long = True
+        self._parallel_pairs = []           # FLEURS giữ danh sách cặp riêng; ở đây dùng num_pairs_hint
+        self.num_pairs_hint = sum(getattr(s, "n_rows_hint", len(getattr(s, "_parallel_pairs", []) or [])) for s in sources)
+
+    @property
+    def n_skipped_long(self):
+        return sum(int(getattr(s, "n_skipped_long", 0)) for s in self.sources)
+
+    def _one(self, src):
+        if hasattr(src, "next_pair"):
+            return src.next_pair()
+        a, b, en, vi = src.fetch_batch(batch_size=1)
+        return a[0, :src.last_src_lengths[0]], b[0, :src.last_tgt_lengths[0]], en[0], vi[0]
+
+    def fetch_batch(self, batch_size=4, return_text=True):
+        items = []
+        for _ in range(batch_size):
+            i = self.rng.choices(range(len(self.sources)), weights=self.weights)[0]
+            self.counts[i] += 1
+            items.append(self._one(self.sources[i]))
+        self.last_src_lengths = [int(x[0].shape[-1]) for x in items]
+        self.last_tgt_lengths = [int(x[1].shape[-1]) for x in items]
+        ns, nt = max(self.last_src_lengths), max(self.last_tgt_lengths)
+        pad_src = torch.stack([F.pad(x[0], (0, ns - x[0].shape[-1])) for x in items])
+        pad_tgt = torch.stack([F.pad(x[1], (0, nt - x[1].shape[-1])) for x in items])
+        if return_text:
+            return pad_src, pad_tgt, [x[2] for x in items], [x[3] for x in items]
+        return pad_src, pad_tgt
+
+    def shuffle(self):
+        for src in self.sources:
+            if hasattr(src, "shuffle"):
+                src.shuffle()
+
+    def mix_report(self):
+        tot = max(1, sum(self.counts))
+        return " | ".join(f"{n} {c * 100 / tot:.0f}%" for n, c in zip(self.names, self.counts))
+
 # ==============================================================================
 # 4. CHƯƠNG TRÌNH HUẤN LUYỆN CHÍNH (MAIN TRAINER)
 # ==============================================================================
@@ -1832,10 +1992,23 @@ def main():
         return
 
     skip_long = bool(cfg["data"].get("skip_long_target", False))
-    data_pipeline = RealStreamingSpeechPipeline(
+    data_pipeline = fleurs_pipeline = RealStreamingSpeechPipeline(
         split='train', max_sec=max_sec, src_lang=src_l, tgt_lang=tgt_l, skip_long=skip_long,
         allow_synthetic=args.smoke_test,
         max_pairs=None if (args.overfit_16 or args.sanity_check or args.smoke_test or args.eval_ckpt) else train_cfg.get("max_train_pairs", 4000))
+    extra = cfg["data"].get("extra_sources") or []
+    if extra and not (args.overfit_16 or args.sanity_check or args.smoke_test or args.eval_ckpt or args.measure_floor):
+        if sem_src is None:
+            raise RuntimeError("extra_sources (huybik/en-vi-speech) chỉ dùng được với bản ngữ nghĩa (semantic.source: nllb).")
+        srcs, ws, names = [fleurs_pipeline], [float(cfg["data"].get("fleurs_weight", 0.2))], ["FLEURS"]
+        for ex in extra:
+            srcs.append(HFEnViSpeechPipeline(repo=ex.get("repo", "huybik/en-vi-speech"), source=ex.get("source", "cv27"),
+                                             shards=int(ex.get("shards", 10)), max_sec=max_sec,
+                                             seed=int(ex.get("seed", 0))))
+            ws.append(float(ex.get("weight", 0.8)))
+            names.append(f"{ex.get('source', 'cv27')}x{ex.get('shards', 10)}")
+        data_pipeline = MixedPairPipeline(srcs, ws, names)
+        print(f"🔀 Trộn dữ liệu Stage 2: " + " + ".join(f"{n} ({w:.0%})" for n, w in zip(names, [w / sum(ws) for w in ws])))
 
     # 4. Chế độ Sanity Check & Overfit 16 mẫu
     if args.sanity_check or args.overfit_16:
@@ -2058,9 +2231,10 @@ def main():
 
     epochs = 1 if args.smoke_test else train_cfg["epochs"]
     batch_size = train_cfg["batch_size"]
-    num_pairs = len(data_pipeline._parallel_pairs) if data_pipeline._parallel_pairs else 100
+    num_pairs = (getattr(data_pipeline, "num_pairs_hint", 0)
+                 or (len(data_pipeline._parallel_pairs) if data_pipeline._parallel_pairs else 100))
     auto_steps = max(20, num_pairs // batch_size)
-    steps_per_epoch = 2 if args.smoke_test else auto_steps
+    steps_per_epoch = 2 if args.smoke_test else int(train_cfg.get("steps_per_epoch") or auto_steps)
 
     total_train_steps = epochs * steps_per_epoch
     warmup_steps = min(train_cfg.get("warmup_steps", 150), max(10, total_train_steps // 6))
@@ -2243,6 +2417,8 @@ def main():
         elapsed = time.time() - t0
         skip_s = (f" | bỏ {data_pipeline.n_skipped_long} cặp audio Anh > {max_sec:.0f}s (cộng dồn)"
                   if getattr(data_pipeline, "skip_long", False) else "")
+        if hasattr(data_pipeline, "mix_report"):
+            skip_s += f" | trộn: {data_pipeline.mix_report()}"
         print(f"==> Hoàn tất Epoch {epoch:02d} trong {elapsed:.1f}s | Avg Train Loss: {avg_loss:.4f}{skip_s}")
 
         data_pipeline.shuffle()
