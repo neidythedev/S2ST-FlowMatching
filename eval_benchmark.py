@@ -1614,7 +1614,12 @@ def translate_speech_vi2en(src_w, ref_vi_text, mode, module, device):
         in_feats = in_proc.input_features.to(device=device, dtype=asr_mod.dtype)
         with torch.no_grad():
             try:
-                pred_ids = asr_mod.generate(in_feats, max_new_tokens=128)
+                # Ép ngôn ngữ = vi, task = transcribe (như Case 0 / Case 4). Trước 06/12 không truyền -> Whisper tự đoán
+                # ngôn ngữ từng câu, đoán nhầm là hỏng câu: S2TT 3 bước chỉ 15.9 dù cùng PhoWhisper-small + NLLB như Case 4.
+                try:
+                    pred_ids = asr_mod.generate(in_feats, max_new_tokens=128, language="vi", task="transcribe")
+                except Exception:
+                    pred_ids = asr_mod.generate(in_feats, max_new_tokens=128)
                 transcribed_vi = asr_tok.batch_decode(pred_ids, skip_special_tokens=True)[0].strip()
             except Exception as e:
                 print(f"  ⚠️ ASR tiếng Việt lỗi ({e}) -> transcript rỗng")
