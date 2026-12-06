@@ -11,6 +11,7 @@
 # ==============================================================================
 import math
 import os
+import time
 import re
 import shutil
 import subprocess
@@ -592,6 +593,122 @@ class MixedAudioPipeline:
             self.counts[i] += 1
             items.append(self._one(self.sources[i]))
         return pad_batch(items, self)
+
+
+# ------------------------------------------------------------------------------
+# Nguồn dữ liệu lớn: huybik/en-vi-speech (Common Voice 27 tiếng Anh + bản dịch Việt) — dùng cho Stage 1 và Stage 2
+# ------------------------------------------------------------------------------
+def _resample_np_to_16k(x, sr):
+    """numpy float32 1D ở sr bất kỳ -> 16 kHz (polyphase nếu có scipy, không thì FFT)."""
+    import numpy as np
+    if sr == 16000:
+        return x.astype(np.float32)
+    try:
+        from math import gcd
+        from scipy.signal import resample_poly
+        g = gcd(int(sr), 16000)
+        return resample_poly(x, 16000 // g, int(sr) // g).astype(np.float32)
+    except Exception:
+        n = int(round(len(x) * 16000 / sr))
+        X = np.fft.rfft(x)
+        m = n // 2 + 1
+        Y = np.zeros(m, dtype=X.dtype)
+        Y[:min(m, len(X))] = X[:min(m, len(X))]
+        return (np.fft.irfft(Y, n) * (n / max(1, len(x)))).astype(np.float32)
+
+
+class HFEnViSpeechPipeline:
+    """Đọc streaming bộ huybik/en-vi-speech (chỉ phần cv27 = Common Voice 27 tiếng Anh, đọc câu ngắn giống FLEURS):
+    audio Anh THẬT + câu Anh + bản dịch Việt (LLM). Đủ cho Stage 2 bản ngữ nghĩa (Bridge học từ câu Anh + audio Anh;
+    câu Việt chỉ làm ngữ cảnh cho NLLB encoder). Audio Việt (tổng hợp) KHÔNG đọc ở đây.
+    Giải mã MP3 + resample ở luồng nền (hàng đợi) để không chặn vòng train. Hết dữ liệu -> đọc lại với seed mới.
+    Giấy phép: chỉ dùng nghiên cứu; Common Voice cấm phát tán lại -> không upload lại dữ liệu này."""
+    ROWS_PER_SHARD = 6000          # cv27: 522k dòng / 87 shard
+
+    def __init__(self, repo="huybik/en-vi-speech", source="cv27", shards=10, max_sec=30.0, min_sec=1.0,
+                 shuffle_buffer=2000, seed=0, prefetch=512, name=None):
+        self.repo, self.source, self.shards = repo, source, int(shards)
+        self.max_sec, self.min_sec = float(max_sec), float(min_sec)
+        self.shuffle_buffer, self.seed = int(shuffle_buffer), int(seed)
+        self.name = name or f"{repo}:{source}x{shards}"
+        self.files = [f"data/train/{source}-{i:05d}.parquet" for i in range(self.shards)]
+        self.n_rows_hint = self.ROWS_PER_SHARD * self.shards
+        self.n_skipped_long = 0
+        self.n_decode_errors = 0
+        self.passes = 0
+        import queue
+        import threading
+        self.q = queue.Queue(maxsize=int(prefetch))
+        self._stop = False
+        self._thread = threading.Thread(target=self._worker, daemon=True)
+        self._thread.start()
+        print(f"📡 Nguồn {self.name}: {self.shards} shard (~{self.n_rows_hint} câu, ~{self.shards * 10.8:.0f} giờ audio Anh), "
+              f"audio > {self.max_sec:.0f}s bị bỏ")
+
+    def _open(self, seed):
+        from datasets import load_dataset, Audio
+        kw = dict(data_files={"train": self.files}, split="train", streaming=True)
+        try:
+            ds = load_dataset(self.repo, columns=["id", "en_audio", "text_en", "text_vi", "en_duration_s"], **kw)
+        except Exception:
+            ds = load_dataset(self.repo, **kw)
+        try:
+            ds = ds.cast_column("en_audio", Audio(decode=False))
+        except Exception:
+            pass
+        if self.shuffle_buffer > 0:
+            ds = ds.shuffle(seed=seed, buffer_size=self.shuffle_buffer)
+        return ds
+
+    def _decode(self, audio):
+        import io
+        import numpy as np
+        import soundfile as sf
+        b = audio.get("bytes") if isinstance(audio, dict) else None
+        if not b:
+            raise ValueError("không có bytes audio")
+        arr, sr = sf.read(io.BytesIO(b), dtype="float32", always_2d=True)
+        return _resample_np_to_16k(arr.mean(axis=1), sr)
+
+    def _worker(self):
+        while not self._stop:
+            try:
+                ds = self._open(self.seed + self.passes)
+                for row in ds:
+                    if self._stop:
+                        return
+                    dur = float(row.get("en_duration_s") or 0.0)
+                    en, vi = (row.get("text_en") or "").strip(), (row.get("text_vi") or "").strip()
+                    if not en or not vi:
+                        continue
+                    if dur and (dur > self.max_sec or dur < self.min_sec):
+                        self.n_skipped_long += int(dur > self.max_sec)
+                        continue
+                    try:
+                        w = self._decode(row["en_audio"])
+                    except Exception:
+                        self.n_decode_errors += 1
+                        continue
+                    if len(w) > int(16000 * self.max_sec):
+                        self.n_skipped_long += 1
+                        continue
+                    self.q.put((torch.from_numpy(w), en, vi))
+                self.passes += 1
+                print(f"   🔁 [{self.name}] Đã đọc hết {self.shards} shard -> lượt {self.passes + 1}")
+            except Exception as e:
+                print(f"   ⚠️ [{self.name}] Lỗi đọc dữ liệu ({e}) — thử lại sau 10 s")
+                time.sleep(10)
+
+    def next_pair(self, timeout=600):
+        """-> (audio nguồn 16k, audio Anh 16k, câu Anh, câu Việt). Bản ngữ nghĩa không dùng audio nguồn (chỉ dùng văn
+        bản Việt) -> trả audio Anh làm chỗ giữ (placeholder) cho đúng giao diện."""
+        w, en, vi = self.q.get(timeout=timeout)
+        return w, w, en, vi
+
+    def next_item(self, timeout=600):
+        """Giao diện nguồn đơn (Stage 1 / MixedAudioPipeline): -> (audio Anh 16k, câu Anh)."""
+        w, en, _ = self.q.get(timeout=timeout)
+        return w, en
 
 
 # ------------------------------------------------------------------------------

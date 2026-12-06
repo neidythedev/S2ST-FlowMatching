@@ -103,7 +103,7 @@ if "torchaudio" in sys.modules and hasattr(sys.modules["torchaudio"], "transform
 
 from train_utils import (
     FlowMatchingTargetDecoder, ResidualBlock1D, DECODER_PRESETS, sample_t, masked_mel_l1,
-    ManifestAudioPipeline, MixedAudioPipeline,
+    ManifestAudioPipeline, MixedAudioPipeline, HFEnViSpeechPipeline,
     encode_whisper, latent_lengths, mel_lengths, length_mask, masked_mse,
     EnglishASR, corpus_wer, resample_24k_to_16k_fft, sync_to_drive,
 )
@@ -521,7 +521,7 @@ def main():
     parser.add_argument("--target-encoder", type=str, default=None,
                         help="Encoder PHÍA ĐÍCH (nghe audio tiếng Anh để tạo điều kiện c). Mặc định: model.target_encoder trong config")
     parser.add_argument("--data", type=str, default=None,
-                        help="Nguồn dữ liệu train: 'fleurs' | 'fleurs+phost' (audio Anh PhoST, không cần text). Mặc định: data.sources")
+                        help="Nguồn dữ liệu train: 'fleurs' | 'fleurs+phost' | 'fleurs+cv27' | 'cv27'. Mặc định: data.sources")
     parser.add_argument("--phost-manifest", type=str, default=None, help="Mặc định: data.phost_manifest")
     parser.add_argument("--phost-weight", type=float, default=None, help="Tỉ lệ câu lấy từ PhoST khi trộn. Mặc định: data.phost_weight")
     parser.add_argument("--compare-data", type=str, default=None,
@@ -692,8 +692,20 @@ def main():
     phost_manifest = args.phost_manifest or cfg["data"].get("phost_manifest", "data/phost/manifest_train.jsonl")
     phost_weight = float(args.phost_weight if args.phost_weight is not None else cfg["data"].get("phost_weight", 0.7))
 
+    cv27_shards = int(cfg["data"].get("cv27_shards", 20))
+    cv27_weight = float(cfg["data"].get("cv27_weight", 0.9))
+
     def make_train_pipeline(spec):
-        """'fleurs' -> FLEURS streaming | 'fleurs+phost' -> trộn FLEURS (1-w) + audio Anh PhoST (w), seed cố định."""
+        """'fleurs' -> FLEURS streaming | 'fleurs+phost' -> trộn FLEURS (1-w) + audio Anh PhoST (w), seed cố định |
+        'fleurs+cv27' / 'cv27' -> thêm audio Anh Common Voice 27 (huybik/en-vi-speech, giọng thật, nhiều người nói)."""
+        if spec in ("fleurs+cv27", "cv27"):
+            cv = HFEnViSpeechPipeline(source="cv27", shards=cv27_shards, max_sec=12.0, seed=42)
+            if spec == "cv27":
+                return cv
+            fleurs = UniversalSpeechStreamingPipeline(split='train', max_sec=12.0, lang=data_lang,
+                                                      allow_synthetic=args.smoke_test, shuffle_seed=42)
+            print(f"🔀 Trộn dữ liệu Stage 1: FLEURS {1 - cv27_weight:.0%} + cv27x{cv27_shards} {cv27_weight:.0%}")
+            return MixedAudioPipeline([fleurs, cv], [1.0 - cv27_weight, cv27_weight], seed=0)
         fleurs = UniversalSpeechStreamingPipeline(split='train', max_sec=12.0, lang=data_lang,
                                                   allow_synthetic=args.smoke_test,
                                                   shuffle_seed=None if args.smoke_test else 42)
@@ -707,7 +719,7 @@ def main():
                                           max_sec=12.0, shuffle_seed=42, name="PhoST-en")
             print(f"🔀 Trộn dữ liệu: FLEURS {1 - phost_weight:.0%} + PhoST {phost_weight:.0%}")
             return MixedAudioPipeline([fleurs, phost], [1.0 - phost_weight, phost_weight], seed=0)
-        raise ValueError(f"Nguồn dữ liệu không hợp lệ: {spec} (dùng 'fleurs' hoặc 'fleurs+phost')")
+        raise ValueError(f"Nguồn dữ liệu không hợp lệ: {spec} (dùng 'fleurs', 'fleurs+phost', 'fleurs+cv27' hoặc 'cv27')")
 
     train_data_spec = args.data or cfg["data"].get("sources", "fleurs")
 

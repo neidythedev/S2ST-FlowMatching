@@ -73,6 +73,8 @@ case "$ACTION" in
             else
                 CONFIG="configs/stage1_cfm.yaml"
             fi
+            # Tên có "cv27" -> Stage 1 thêm audio Anh Common Voice 27 (huybik/en-vi-speech)
+            if [[ "$EXP_NAME" == *"cv27"* ]]; then CONFIG="configs/stage1_cfm_en_cv27.yaml"; fi
         else
             SCRIPT="train_bridge.py"
             CONFIG="configs/stage2_bridge.yaml"
@@ -83,10 +85,15 @@ case "$ACTION" in
         fi
 
         echo "🚀 Đang khởi chạy '$EXP_NAME' (Script: $SCRIPT, Config: $CONFIG)..."
+        # Tham số phụ sau tên exp (trừ --fresh) chuyển thẳng cho script, VD:
+        #   bash run.sh start bridge_vien_mas_cv27s1 --fresh --cfm-ckpt checkpoints/cfm_en_cv27-best.pth
+        PASS_ARGS=()
+        for a in "${@:3}"; do if [[ "$a" != "--fresh" ]]; then PASS_ARGS+=("$a"); fi; done
+        if [ ${#PASS_ARGS[@]} -gt 0 ]; then echo "   • Tham số thêm: ${PASS_ARGS[*]}"; fi
         nohup python -u "$SCRIPT" \
             --config "$CONFIG" \
             --exp-name "$EXP_NAME" \
-            $EXTRA_ARGS \
+            $EXTRA_ARGS "${PASS_ARGS[@]}" \
             > "$LOG_FILE" 2>&1 &
         
         echo $! > "$PID_FILE"
