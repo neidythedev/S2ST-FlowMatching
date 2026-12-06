@@ -186,6 +186,11 @@ case "$ACTION" in
         python sanity_and_eda_suite.py --all
         ;;
 
+    bench-all)
+        # Gộp mọi metrics.json trong outputs/benchmark*/ thành một bảng (outputs/bench_all.md)
+        python tools/collect_bench.py "${@:2}"
+        ;;
+
     eval-bridge)
         # Chỉ đánh giá checkpoint Stage 2 (không train). VD:
         #   bash run.sh eval-bridge checkpoints/bridge_vien_mas-best.pth,checkpoints/bridge_vien_mas-last.pth

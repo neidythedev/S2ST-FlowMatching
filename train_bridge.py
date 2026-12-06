@@ -988,20 +988,30 @@ class ViEnS2STSystem(nn.Module):
             translated_latents, dur_scale = self.bridge(src_whisper, target_len=target_len, spk=speaker_emb)
         else:
             translated_latents, dur_scale = self.bridge(src_whisper, target_len=target_len)
-        T_tgt = translated_latents.shape[1]
         cond = translated_latents.transpose(1, 2)
+        return self._ode(cond, speaker_emb, num_steps)
 
-        x_t = torch.randn(B, self.n_mels, T_tgt, device=src_whisper.device, dtype=src_whisper.dtype)
+    def inference_from_cond(self, cond, speaker_emb, num_steps=32):
+        """CFM sinh Mel trực tiếp từ điều kiện cho trước [B, D, T] (bỏ Bridge). Dùng cho Case 8 (ORACLE c*):
+        đo cận trên của khâu tiếng nói khi điều kiện hoàn hảo."""
+        self.eval()
+        with torch.no_grad(), self._amp():
+            out = self._ode(self._in(cond), self._in(speaker_emb), num_steps)
+        return out.float()
+
+    def _ode(self, cond, speaker_emb, num_steps):
+        B, T_tgt = cond.shape[0], cond.shape[-1]
+        x_t = torch.randn(B, self.n_mels, T_tgt, device=cond.device, dtype=cond.dtype)
         dt = 1.0 / num_steps
 
         # 2nd-Order Midpoint ODE Solver
         for step in range(num_steps):
             t_val = step * dt
-            cur_t = torch.full((B,), t_val, device=src_whisper.device, dtype=src_whisper.dtype)
+            cur_t = torch.full((B,), t_val, device=cond.device, dtype=cond.dtype)
             v1 = self.decoder(x_t, cur_t, cond, speaker_emb)
 
             x_mid = x_t + v1 * (0.5 * dt)
-            t_mid = torch.full((B,), min(1.0, t_val + 0.5 * dt), device=src_whisper.device, dtype=src_whisper.dtype)
+            t_mid = torch.full((B,), min(1.0, t_val + 0.5 * dt), device=cond.device, dtype=cond.dtype)
             v2 = self.decoder(x_mid, t_mid, cond, speaker_emb)
 
             x_t = x_t + v2 * dt

@@ -405,6 +405,7 @@ CASE_DESCRIPTIONS = {
     5: "Case 5: Meta SeamlessM4T-v2-large (SOTA Direct S2ST)",
     6: "Case 6: Cascaded Voice Cloning (XTTS-v2)",
     7: "Case 7: Cascaded Voice Cloning (F5-TTS Flow-Matching)",
+    8: "Case 8: ORACLE c* (dieu kien tu audio Anh THAT) + CFM Stage 1 — can tren khau tieng noi",
 }
 
 def compute_cosine_similarity(emb1, emb2):
@@ -760,6 +761,15 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
             torch.manual_seed(0)
             model.decoder = type(model.decoder)(**{k: v for k, v in model.decoder.config.items() if k != "arch"}).to(device=device, dtype=dtype)
             print("ℹ️ Case 3: CFM được khởi tạo NGẪU NHIÊN (Bridge giữ trọng số đã train).")
+    elif case_num == 8:
+        # Không cần Bridge: điều kiện c* lấy từ audio Anh THẬT qua cond_proj Stage 1 (đúng thứ Bridge phải bắt chước).
+        if not (args.cfm_ckpt and os.path.exists(args.cfm_ckpt)):
+            raise RuntimeError(f"Case 8 cần checkpoint Stage 1 {args.cfm_ckpt} (--cfm-ckpt).")
+        print(f"⏳ Case 8 (ORACLE c*): nạp Stage 1 từ {args.cfm_ckpt}...")
+        if not load_stage1_into(model, args.cfm_ckpt, device):
+            raise RuntimeError("Checkpoint Stage 1 không có cond_proj (teacher) -> không tính được c*.")
+        model.to(device=device, dtype=dtype)
+        oracle_gt_hyps = []
     elif case_num == 2:
         if not (args.cfm_ckpt and os.path.exists(args.cfm_ckpt)):
             raise RuntimeError(f"Case 2 cần {args.cfm_ckpt} (chạy 'bash run.sh restore cfm_en' hoặc train Stage 1).")
@@ -817,8 +827,21 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
             from train_utils import encode_whisper
             with torch.no_grad():
                 spk_emb = model.speaker(encode_whisper(src_w.unsqueeze(0), feat_tgt, enc_tgt, device, dtype))
+        if case_num == 8:
+            # c* từ audio Anh THẬT (thời lượng thật), giọng = giọng NGUỒN Việt như hệ thật -> chỉ còn lỗi của CFM
+            from train_utils import encode_whisper, mel_lengths
+            with torch.no_grad():
+                if spk_emb is None:
+                    spk_emb = model.speaker(src_latents)
+                fe = feat_tgt if feat_tgt is not None else feat_extractor
+                en = enc_tgt if enc_tgt is not None else whisper_enc
+                lat_t = encode_whisper(tgt_w.unsqueeze(0), fe, en, device, dtype)
+                c_star = model.teacher_condition(lat_t, mel_lengths([tgt_w.shape[-1]])[0])
+            gen_mel = model.inference_from_cond(c_star.to(dtype=dtype), spk_emb, num_steps=args.num_steps)
         with torch.no_grad():
-            if sem_src is not None:
+            if case_num == 8:
+                pass
+            elif sem_src is not None:
                 if spk_emb is None:   # encoder đích = PhoWhisper -> speaker từ latent nguồn đã tính
                     spk_emb = model.speaker(src_latents)
                 feats_asr = sem_asr_proc.feature_extractor(src_w.numpy(), sampling_rate=16000,
@@ -875,6 +898,9 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
         total_bleu += bleu
         bleu_hyps.append(asr_transcribed_en)
         bleu_refs.append(ref_en_text)
+        if case_num == 8 and en_asr_tools is not None:
+            en_feat, en_tok, en_mod = en_asr_tools
+            oracle_gt_hyps.append(transcribe_en_audio(tgt_w, 16000, en_feat, en_tok, en_mod, device))
 
         sample_name = f"sample_{idx+1:03d}"
         if gen_wav is not None:
@@ -922,6 +948,12 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
         "num_samples": args.num_samples,
         "samples": results
     }
+    if case_num == 8 and en_asr_tools is not None:
+        gt_bleu = compute_corpus_bleu(oracle_gt_hyps, bleu_refs)
+        summary["gt_audio_asr_bleu"] = gt_bleu
+        print(f"\nℹ️ Case 8 (ORACLE c*): ASR-BLEU audio Anh GỐC = {gt_bleu} | audio CFM từ c* = {summary['corpus_asr_bleu']} "
+              f"-> CFM mất {gt_bleu - summary['corpus_asr_bleu']:.2f} điểm khi điều kiện HOÀN HẢO "
+              f"(nội dung = câu tham chiếu, KHÔNG so trực tiếp với ASR-BLEU qua bản dịch).")
     if sem_src is not None:
         # BLEU của chính bản dịch NLLB (cận trên của ASR-BLEU): tách lỗi DỊCH khỏi lỗi SINH ÂM THANH
         summary["semantic_s2tt_bleu"] = compute_corpus_bleu([r["semantic_mt_en"] for r in results], bleu_refs)
@@ -1979,7 +2011,7 @@ def generate_audio_gallery_html(output_dir):
     
     # Load all available metrics.json
     case_data = {}
-    for c_tag in ["case_0", "case_6", "case_7", "case_4", "case_5", "case_6_xtts_2step", "case_6_xtts_3step", "case_7_f5tts_2step", "case_7_f5tts_3step"]:
+    for c_tag in ["case_0", "case_6", "case_7", "case_4", "case_8", "case_5", "case_6_xtts_2step", "case_6_xtts_3step", "case_7_f5tts_2step", "case_7_f5tts_3step"]:
         c_json = os.path.join(output_dir, c_tag, "metrics.json")
         if os.path.exists(c_json):
             try:
@@ -2237,10 +2269,12 @@ def main():
         cases_to_run = [0]
     elif case_arg in ["proposed", "4"]:
         cases_to_run = [4]
+    elif case_arg in ["oracle", "8"]:
+        cases_to_run = [8]
     else:
         cases_to_run = [int(args.case)]
 
-    if any(c in [1, 2, 3, 4] for c in cases_to_run):
+    if any(c in [1, 2, 3, 4, 8] for c in cases_to_run):
         try:
             from transformers import WhisperFeatureExtractor, WhisperModel
             whisper_id = "vinai/PhoWhisper-small"

@@ -133,12 +133,13 @@ Tất cả nằm trong [`sanity_and_eda_suite.py`](file:///d:/Github/ai%20biet/S
 
 ## 🎯 8. KẾ HOẠCH HÀNH ĐỘNG TIẾP THEO (NEXT PRIORITIES)
 
-Trạng thái và việc dở dang mới nhất luôn ở **mục cuối của file mới nhất trong `docs/worklog/`** (có hướng dẫn từng bước kèm lệnh) — đọc trước khi làm tiếp. Tóm tắt (29/11):
+Trạng thái và việc dở dang mới nhất luôn ở **mục cuối của file mới nhất trong `docs/worklog/`** (hiện: `docs/worklog/2026-12-06.md`, có lệnh từng bước) — đọc trước khi làm tiếp. Tóm tắt (06/12):
 
-1. Train lại Stage 2 không cắt audio: `bash run.sh start bridge_vien_mas_fix --fresh` (`max_audio_sec: 30`, `skip_long_target: true`).
-2. So mốc cũ/mới: `bash run.sh eval-bridge checkpoints/bridge_vien_mas-best.pth,checkpoints/bridge_vien_mas_fix-best.pth`.
-3. Benchmark 50 câu FLEURS test (mặc định `--max-sec 40`, ITN số bật): Case 4 (`--bridge-ckpt …_fix-best.pth --num-steps 32`) và Case 5.
-4. Sau đó: PhoST cho Stage 2 (EXP05), fine-tune lệch train/suy luận, tập test ngoài miền.
+1. Xem kết quả `bridge_vien_mas_cv27` (Stage 2 + cv27) và `cfm_en_cv27` (Stage 1 + cv27, mốc WER tái tạo 29.2%).
+2. Case 4 cho bản cv27; **Case 8 (oracle c\*)** cho Stage 1 cũ/mới để tách lỗi CFM vs Bridge.
+3. Stage 2 trên Stage 1 mới: `bash run.sh start bridge_vien_mas_cv27s1 --fresh --cfm-ckpt checkpoints/cfm_en_cv27-best.pth`.
+4. `bash run.sh bench-all` → `outputs/bench_all.md`.
+5. Chờ thầy: two-pass/composite có được tính "direct" → adapter (embedding PhoWhisper → NLLB/VinAI).
 
-Mốc 29/11 (50 câu test, cách đo cũ cắt 15 s): Seamless ASR-BLEU 23.75 (S2TT 23.7, SECS 0.73, RTF 0.13); Case 4 ASR-BLEU 11.99 (S2TT 18.6, SECS 0.71, RTF 0.066).
-Lưu ý: nhánh local trên Windows có thể tên `main` → push bằng `git push origin HEAD:s2st-vi-en`; không commit `RUN_GUIDE.md` (chứa secret).
+Mốc 06/12 (50 câu FLEURS test, công bằng): cascade mạnh (PhoWhisper-large + VinAI + XTTS) **26.8**; Seamless **25.3**; XTTS cùng khối dịch (PhoWhisper-small + NLLB) **19.7**; hệ mình `_fix` **10.95** (S2TT 19.7, mất ~9 ở khâu tiếng nói, SECS 0.70, RTF 0.066 — nhanh nhất).
+Lưu ý: nhánh local trên Windows có thể tên `main` → push bằng `git push origin HEAD:s2st-vi-en`; không commit `RUN_GUIDE.md` (chứa secret). Benchmark: luôn dùng `--output-dir` riêng cho mỗi lần chạy Case 4 để không ghi đè.
