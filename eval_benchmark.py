@@ -665,6 +665,22 @@ def apply_vi_itn(text):
         return text
 
 
+def _lang_token_id(tok, code):
+    """Id token ngôn ngữ đích. transformers mới đã BỎ tokenizer.lang_code_to_id -> trước 06/12 trả None, NLLB/VinAI
+    không bị ép sinh tiếng Anh (forced_bos_token_id) -> bản dịch lẫn ngôn ngữ khác, S2TT-BLEU của cascaded bị thấp."""
+    m = getattr(tok, "lang_code_to_id", None)
+    if isinstance(m, dict) and code in m:
+        return m[code]
+    try:
+        i = tok.convert_tokens_to_ids(code)
+        if i is not None and i != getattr(tok, "unk_token_id", None):
+            return i
+    except Exception:
+        pass
+    print(f"⚠️ Không tìm được token ngôn ngữ '{code}' — bản dịch có thể sai ngôn ngữ!")
+    return None
+
+
 def translate_text_vi2en(mt_tok, mt_mod, mt_flavor, vi_text, device):
     """Thực hiện dịch câu tiếng Việt sang tiếng Anh với hỗ trợ VinAI, NLLB hoặc Opus-MT."""
     if mt_tok is None or mt_mod is None or not vi_text:
@@ -679,18 +695,14 @@ def translate_text_vi2en(mt_tok, mt_mod, mt_flavor, vi_text, device):
         gen_kwargs = {"max_new_tokens": 128}
 
         if mt_flavor == "vinai":
-            tgt_lang_id = None
-            if hasattr(mt_tok, "lang_code_to_id") and isinstance(mt_tok.lang_code_to_id, dict):
-                tgt_lang_id = mt_tok.lang_code_to_id.get("en_XX")
+            tgt_lang_id = _lang_token_id(mt_tok, "en_XX")
             if tgt_lang_id is not None:
                 gen_kwargs["decoder_start_token_id"] = tgt_lang_id
                 gen_kwargs["forced_bos_token_id"] = tgt_lang_id
             gen_kwargs["num_beams"] = 4
 
         elif mt_flavor == "nllb":
-            tgt_lang_id = None
-            if hasattr(mt_tok, "lang_code_to_id") and isinstance(mt_tok.lang_code_to_id, dict):
-                tgt_lang_id = mt_tok.lang_code_to_id.get("eng_Latn")
+            tgt_lang_id = _lang_token_id(mt_tok, "eng_Latn")
             if tgt_lang_id is not None:
                 gen_kwargs["forced_bos_token_id"] = tgt_lang_id
             gen_kwargs["num_beams"] = 4
