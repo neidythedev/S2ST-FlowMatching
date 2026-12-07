@@ -523,6 +523,9 @@ def main():
     parser.add_argument("--data", type=str, default=None,
                         help="Nguồn dữ liệu train: 'fleurs' | 'fleurs+phost' | 'fleurs+cv27' | 'cv27'. Mặc định: data.sources")
     parser.add_argument("--phost-manifest", type=str, default=None, help="Mặc định: data.phost_manifest")
+    parser.add_argument("--init-from", type=str, default=None,
+                        help="Khởi tạo trọng số từ một checkpoint Stage 1 có sẵn để fine-tune (VD checkpoints/cfm_en_cv27-best.pth). "
+                             "Mặc định: training.init_from")
     parser.add_argument("--phost-weight", type=float, default=None, help="Tỉ lệ câu lấy từ PhoST khi trộn. Mặc định: data.phost_weight")
     parser.add_argument("--compare-data", type=str, default=None,
                         help="EXP03: so sánh nguồn dữ liệu, VD 'fleurs,fleurs+phost'; kết hợp --compare-encoders để chạy lưới 2×2")
@@ -940,8 +943,27 @@ def main():
             print("👉 Chọn biến thể tốt nhất rồi đặt 'decoder_preset' (và 't_sampling') trong configs/stage1_cfm_en.yaml")
         return
 
-    # ---- Resume ----
+    # ---- Khởi tạo từ một Stage 1 có sẵn (fine-tune), VD cfm_en_cv27 (đa giọng) -> chỉnh lại trên FLEURS ----
     os.makedirs(paths["checkpoint_dir"], exist_ok=True)
+    init_from = args.init_from or train_cfg.get("init_from")
+    has_last = os.path.exists(os.path.join(paths["checkpoint_dir"], f"{args.exp_name}-last.pth"))
+    if init_from and not (args.resume and has_last):
+        if not os.path.exists(init_from):
+            raise RuntimeError(f"Không thấy checkpoint khởi tạo {init_from} (chạy 'bash run.sh restore <exp>' trước).")
+        ck0 = torch.load(init_from, map_location=device)
+        meta0 = ck0.get("stage1_meta", {})
+        if meta0.get("decoder_config") and meta0["decoder_config"] != model.decoder.config:
+            print(f"[Init] Checkpoint dùng decoder {meta0['decoder_config'].get('arch')} -> dựng lại đúng kiến trúc đã lưu")
+            model = build_model(decoder_config=meta0["decoder_config"], t_sampling=meta0.get("t_sampling"))
+            optimizer = torch.optim.AdamW(model.parameters(), lr=float(train_cfg["learning_rate"]),
+                                          weight_decay=float(train_cfg["weight_decay"]), betas=(0.9, 0.999))
+            scheduler = torch.optim.lr_scheduler.LambdaLR(
+                optimizer, lambda st: max(min_lr_ratio, 0.5 * (1.0 + math.cos(math.pi * min(1.0, st / total_steps)))))
+        model.load_state_dict(ck0["full_system_state_dict"], strict=True)
+        print(f"🔁 [Init] Khởi tạo Stage 1 từ {init_from} (epoch {ck0.get('epoch')}, dữ liệu gốc: "
+              f"{meta0.get('train_data', '?')}) -> fine-tune với LR {train_cfg['learning_rate']} trên '{train_data_spec}'")
+
+    # ---- Resume ----
     ckpt_path = os.path.join(paths["checkpoint_dir"], f"{args.exp_name}-last.pth")
     best_ckpt = os.path.join(paths["checkpoint_dir"], f"{args.exp_name}-best.pth")
     start_epoch, global_step, best_val_loss, history = 0, 0, float("inf"), []

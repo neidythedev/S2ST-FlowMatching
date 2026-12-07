@@ -720,6 +720,26 @@ def translate_text_vi2en(mt_tok, mt_mod, mt_flavor, vi_text, device):
 # HÀM ĐÁNH GIÁ TỪNG TRƯỜNG HỢP (CASE 0 -> 5)
 # ==============================================================================
 
+class CV27EvalPipeline:
+    """Tập đánh giá cố định từ validation cv27 (huybik/en-vi-speech): audio Anh THẬT + câu Anh. Giao diện như pipeline
+    FLEURS (fetch_batch(1) -> nguồn, đích, câu Anh, câu Việt). Audio 'nguồn' = chính audio Anh (Case 8 chỉ cần audio
+    Anh: c* + giọng). Đọc một lượt, không xáo -> mọi lần chạy cùng thứ tự câu."""
+
+    def __init__(self, max_sec=40.0):
+        from train_utils import HFEnViSpeechPipeline
+        self.src = HFEnViSpeechPipeline(source="cv27", shards=1, split="validation", max_sec=max_sec,
+                                        shuffle_buffer=0, seed=0, loop=False, prefetch=64)
+
+    def fetch_batch(self, batch_size=1, return_text=True):
+        items = [self.src.next_pair() for _ in range(batch_size)]
+        n = max(int(x[1].shape[-1]) for x in items)
+        tgt = torch.stack([F.pad(x[1], (0, n - x[1].shape[-1])) for x in items])
+        self.last_src_lengths = self.last_tgt_lengths = [int(x[1].shape[-1]) for x in items]
+        if return_text:
+            return tgt.clone(), tgt, [x[2] for x in items], [x[3] for x in items]
+        return tgt.clone(), tgt
+
+
 def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, feat_extractor, whisper_enc, en_asr_tools=None):
     case_name = CASE_DESCRIPTIONS[case_num]
     print("\n" + "=" * 75)
@@ -2195,6 +2215,9 @@ def main():
     parser = argparse.ArgumentParser(description="Pipeline Benchmark S2ST Vi -> En")
     parser.add_argument("--case", type=str, default="sota",
                         help="Kịch bản thử nghiệm: '0' (MMS-TTS), '6'/'xtts' (XTTS-v2), '7'/'f5'/'f5tts' (F5-TTS), 'sota'/'both_tts' (Cả XTTS & F5-TTS), '5' (SeamlessM4T), '4' (Đề xuất), '1'-'3' (Ablation), hoặc 'all'")
+    parser.add_argument("--dataset", type=str, default="fleurs", choices=["fleurs", "cv27"],
+                        help="Tập đánh giá: fleurs (mặc định, --split) | cv27 = validation của huybik/en-vi-speech "
+                             "(Common Voice 27 tiếng Anh; chỉ dùng với Case 8 oracle c*)")
     parser.add_argument("--split", type=str, default="test",
                         help="Tập dữ liệu kiểm thử Google FLEURS: 'test', 'validation', hoặc 'train'")
     parser.add_argument("--bridge-ckpt", type=str, default="checkpoints/bridge_vien-best.pth",
@@ -2242,9 +2265,15 @@ def main():
     vocos = load_vocos(device)
     mel_fb = build_mel_filterbank(sr=24000, n_mels=100, device=device)
 
-    # Nạp pipeline dữ liệu từ tập test (Vi -> En)
-    print(f"📡 Đang kết nối tập dữ liệu Google FLEURS [{args.split.upper()}] (Vi -> En)...")
-    data_pipeline = RealStreamingSpeechPipeline(split=args.split, max_sec=args.max_sec, src_lang="vi_vn", tgt_lang="en_us")
+    # Nạp pipeline dữ liệu đánh giá
+    if args.dataset == "cv27":
+        # Tập validation cv27 (huybik/en-vi-speech, Common Voice 27 tiếng Anh): chỉ có nghĩa với Case 8 (oracle c*):
+        # đo CFM trên MIỀN CỦA cv27 để tách "lệch miền" khỏi "mô hình kém".
+        print("📡 Đang đọc tập VALIDATION cv27 (huybik/en-vi-speech, audio Anh thật, cố định thứ tự)...")
+        data_pipeline = CV27EvalPipeline(max_sec=args.max_sec)
+    else:
+        print(f"📡 Đang kết nối tập dữ liệu Google FLEURS [{args.split.upper()}] (Vi -> En)...")
+        data_pipeline = RealStreamingSpeechPipeline(split=args.split, max_sec=args.max_sec, src_lang="vi_vn", tgt_lang="en_us")
 
     # Nạp mô hình phiên âm tiếng Anh để đo ASR-BLEU
     en_asr_tools = load_english_asr(device)
@@ -2292,6 +2321,9 @@ def main():
         print("🧪 Các biến thể S2TT sẽ chạy cho mỗi engine TTS:")
         for v in s2tt_variants:
             print(f"   • {v['mode']:<5} | {v['model_id']}")
+
+    if args.dataset == "cv27" and any(c != 8 for c in cases_to_run):
+        raise SystemExit("❌ --dataset cv27 chỉ dùng với Case 8 (audio nguồn tiếng Việt của cv27 là giọng TỔNG HỢP).")
 
     all_summaries = []
 

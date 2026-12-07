@@ -626,12 +626,13 @@ class HFEnViSpeechPipeline:
     ROWS_PER_SHARD = 6000          # cv27: 522k dòng / 87 shard
 
     def __init__(self, repo="huybik/en-vi-speech", source="cv27", shards=10, max_sec=30.0, min_sec=1.0,
-                 shuffle_buffer=2000, seed=0, prefetch=512, name=None):
+                 shuffle_buffer=2000, seed=0, prefetch=512, name=None, split="train", loop=True):
         self.repo, self.source, self.shards = repo, source, int(shards)
         self.max_sec, self.min_sec = float(max_sec), float(min_sec)
         self.shuffle_buffer, self.seed = int(shuffle_buffer), int(seed)
-        self.name = name or f"{repo}:{source}x{shards}"
-        self.files = [f"data/train/{source}-{i:05d}.parquet" for i in range(self.shards)]
+        self.split, self.loop = split, bool(loop)       # validation: 1 shard, KHÔNG xáo, không lặp (đánh giá cố định)
+        self.name = name or f"{repo}:{source}x{shards}" + ("" if split == "train" else f"[{split}]")
+        self.files = [f"data/{split}/{source}-{i:05d}.parquet" for i in range(self.shards)]
         self.n_rows_hint = self.ROWS_PER_SHARD * self.shards
         self.n_skipped_long = 0
         self.n_decode_errors = 0
@@ -694,6 +695,9 @@ class HFEnViSpeechPipeline:
                         continue
                     self.q.put((torch.from_numpy(w), en, vi))
                 self.passes += 1
+                if not self.loop:
+                    self.q.put(None)          # báo hết dữ liệu
+                    return
                 print(f"   🔁 [{self.name}] Đã đọc hết {self.shards} shard -> lượt {self.passes + 1}")
             except Exception as e:
                 print(f"   ⚠️ [{self.name}] Lỗi đọc dữ liệu ({e}) — thử lại sau 10 s")
@@ -702,12 +706,18 @@ class HFEnViSpeechPipeline:
     def next_pair(self, timeout=600):
         """-> (audio nguồn 16k, audio Anh 16k, câu Anh, câu Việt). Bản ngữ nghĩa không dùng audio nguồn (chỉ dùng văn
         bản Việt) -> trả audio Anh làm chỗ giữ (placeholder) cho đúng giao diện."""
-        w, en, vi = self.q.get(timeout=timeout)
+        item = self.q.get(timeout=timeout)
+        if item is None:
+            raise StopIteration(f"{self.name}: đã hết dữ liệu")
+        w, en, vi = item
         return w, w, en, vi
 
     def next_item(self, timeout=600):
         """Giao diện nguồn đơn (Stage 1 / MixedAudioPipeline): -> (audio Anh 16k, câu Anh)."""
-        w, en, _ = self.q.get(timeout=timeout)
+        item = self.q.get(timeout=timeout)
+        if item is None:
+            raise StopIteration(f"{self.name}: đã hết dữ liệu")
+        w, en, _ = item
         return w, en
 
 
