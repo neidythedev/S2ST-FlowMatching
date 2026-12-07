@@ -77,6 +77,8 @@ case "$ACTION" in
             if [[ "$EXP_NAME" == *"cv27"* ]]; then CONFIG="configs/stage1_cfm_en_cv27.yaml"; fi
             # Tên có "ft" -> fine-tune Stage 1 có sẵn trên FLEURS (VD cfm_en_cv27ft: khởi tạo từ cfm_en_cv27-best.pth)
             if [[ "$EXP_NAME" == *"ft"* ]]; then CONFIG="configs/stage1_cfm_en_ftfleurs.yaml"; fi
+            # Tên có "cfg" -> Stage 1 có classifier-free guidance (VD cfm_en_cfg)
+            if [[ "$EXP_NAME" == *"cfg"* ]]; then CONFIG="configs/stage1_cfm_en_cfg.yaml"; fi
         else
             SCRIPT="train_bridge.py"
             CONFIG="configs/stage2_bridge.yaml"

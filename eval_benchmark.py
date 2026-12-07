@@ -800,6 +800,10 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
         print("ℹ️ Case 1: Bridge NGẪU NHIÊN + CFM NGẪU NHIÊN (zero-baseline).")
     model.eval()
 
+    model.sample_temperature, model.sway_coef, model.cfg_strength = args.temperature, args.sway, args.cfg
+    if (args.temperature, args.sway, args.cfg) != (1.0, 0.0, 0.0):
+        print(f"🎛️ Lấy mẫu CFM: nhiệt độ {args.temperature} | sway {args.sway} | CFG {args.cfg} | {args.num_steps} bước")
+
     # Encoder phía đích (Stage 1 có thể dùng encoder khác PhoWhisper, VD openai/whisper-small).
     # Speaker lúc suy luận = spk_encoder(encoder_đích(audio NGUỒN)) — đúng cách lúc train Stage 2.
     tgt_enc_id = getattr(model, "target_encoder_id", None)
@@ -2215,6 +2219,12 @@ def main():
     parser = argparse.ArgumentParser(description="Pipeline Benchmark S2ST Vi -> En")
     parser.add_argument("--case", type=str, default="sota",
                         help="Kịch bản thử nghiệm: '0' (MMS-TTS), '6'/'xtts' (XTTS-v2), '7'/'f5'/'f5tts' (F5-TTS), 'sota'/'both_tts' (Cả XTTS & F5-TTS), '5' (SeamlessM4T), '4' (Đề xuất), '1'-'3' (Ablation), hoặc 'all'")
+    parser.add_argument("--temperature", type=float, default=1.0,
+                        help="Case 4/8: nhân nhiễu khởi tạo của CFM (1.0 = như cũ; Matcha/Grad-TTS hay dùng 0.667)")
+    parser.add_argument("--sway", type=float, default=0.0,
+                        help="Case 4/8: hệ số sway sampling của F5-TTS (0 = lưới đều như cũ; F5 dùng -1)")
+    parser.add_argument("--cfg", type=float, default=0.0,
+                        help="Case 4/8: classifier-free guidance (0 = tắt; chỉ dùng với CFM train có cond_drop_prob > 0)")
     parser.add_argument("--dataset", type=str, default="fleurs", choices=["fleurs", "cv27"],
                         help="Tập đánh giá: fleurs (mặc định, --split) | cv27 = validation của huybik/en-vi-speech "
                              "(Common Voice 27 tiếng Anh; chỉ dùng với Case 8 oracle c*)")

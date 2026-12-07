@@ -339,6 +339,7 @@ class CFMStage1System(nn.Module):
         super().__init__()
         self.n_mels = n_mels
         self.t_sampling = t_sampling
+        self.cond_drop_prob = 0.0      # đặt từ training.cond_drop_prob (CFG); 0 = như cũ
         self.cond_proj = nn.Linear(encoder_dim, cond_dim)
         self.spk_encoder = AcousticSpeakerEncoder(feat_dim=encoder_dim, spk_dim=spk_dim)
         if decoder_config:   # dựng lại đúng kiến trúc đã lưu trong checkpoint
@@ -367,6 +368,11 @@ class CFMStage1System(nn.Module):
         x_t = (1.0 - t_expand) * x_0 + t_expand * x_1
         u_t = x_1 - x_0
 
+        if self.training and self.cond_drop_prob > 0:
+            # Classifier-free guidance (như F5-TTS / Voicebox): bỏ điều kiện + giọng ngẫu nhiên theo từng câu
+            keep = (torch.rand(B, device=target_mel.device) >= self.cond_drop_prob).to(cond_512.dtype)
+            cond_512 = cond_512 * keep.view(B, 1, 1)
+            spk_emb = spk_emb * keep.view(B, 1).to(spk_emb.dtype)
         v_pred = self.decoder(x_t, t, cond_512, spk_emb, mask=mel_mask)
         return masked_mse(v_pred, u_t, mel_mask)
 
@@ -995,6 +1001,10 @@ def main():
     elif args.resume:
         print(f"[Resume] Không thấy {ckpt_path} -> train từ đầu.")
 
+    # (đặt SAU init/resume vì hai bước đó có thể dựng lại model)
+    model.cond_drop_prob = float(train_cfg.get("cond_drop_prob", 0.0))
+    if model.cond_drop_prob > 0:
+        print(f"🎯 Classifier-free guidance: bỏ điều kiện ngẫu nhiên {model.cond_drop_prob:.0%} số câu khi train")
     train_pipeline = make_train_pipeline(train_data_spec)
     print(f"📚 Dữ liệu train Stage 1: {train_data_spec}")
     sync_enabled = bool(train_cfg.get("sync_drive", True)) and not args.smoke_test

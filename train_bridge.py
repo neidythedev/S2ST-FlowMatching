@@ -999,20 +999,36 @@ class ViEnS2STSystem(nn.Module):
             out = self._ode(self._in(cond), self._in(speaker_emb), num_steps)
         return out.float()
 
-    def _ode(self, cond, speaker_emb, num_steps):
-        B, T_tgt = cond.shape[0], cond.shape[-1]
-        x_t = torch.randn(B, self.n_mels, T_tgt, device=cond.device, dtype=cond.dtype)
-        dt = 1.0 / num_steps
+    # Tùy chọn lấy mẫu (mặc định = hành vi cũ). Đặt từ eval_benchmark: --temperature / --sway / --cfg
+    sample_temperature = 1.0   # nhân nhiễu khởi tạo (Grad-TTS / Matcha-TTS hay dùng 0.667 -> giọng rõ hơn)
+    sway_coef = 0.0            # F5-TTS sway sampling: t <- u + s·(cos(πu/2) − 1 + u); s = −1 dồn bước về đầu (gần nhiễu)
+    cfg_strength = 0.0         # classifier-free guidance: v = v_c + w·(v_c − v_u); CHỈ có ý nghĩa nếu CFM được train có
+                               # bỏ điều kiện ngẫu nhiên (training.cond_drop_prob > 0 ở Stage 1)
 
-        # 2nd-Order Midpoint ODE Solver
+    def _v(self, x, t, cond, spk):
+        v = self.decoder(x, t, cond, spk)
+        if self.cfg_strength > 0:
+            v_u = self.decoder(x, t, torch.zeros_like(cond), torch.zeros_like(spk) if spk is not None else None)
+            v = v + self.cfg_strength * (v - v_u)
+        return v
+
+    def _ode(self, cond, speaker_emb, num_steps):
+        import math as _m
+        B, T_tgt = cond.shape[0], cond.shape[-1]
+        x_t = torch.randn(B, self.n_mels, T_tgt, device=cond.device, dtype=cond.dtype) * float(self.sample_temperature)
+        u = [k / num_steps for k in range(num_steps + 1)]
+        s = float(self.sway_coef)
+        ts = [min(1.0, max(0.0, uu + s * (_m.cos(_m.pi / 2 * uu) - 1.0 + uu))) for uu in u]
+
+        # 2nd-Order Midpoint ODE Solver (lưới thời gian đều, hoặc lệch theo sway sampling)
         for step in range(num_steps):
-            t_val = step * dt
+            t_val, dt = ts[step], ts[step + 1] - ts[step]
             cur_t = torch.full((B,), t_val, device=cond.device, dtype=cond.dtype)
-            v1 = self.decoder(x_t, cur_t, cond, speaker_emb)
+            v1 = self._v(x_t, cur_t, cond, speaker_emb)
 
             x_mid = x_t + v1 * (0.5 * dt)
             t_mid = torch.full((B,), min(1.0, t_val + 0.5 * dt), device=cond.device, dtype=cond.dtype)
-            v2 = self.decoder(x_mid, t_mid, cond, speaker_emb)
+            v2 = self._v(x_mid, t_mid, cond, speaker_emb)
 
             x_t = x_t + v2 * dt
 
