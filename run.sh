@@ -66,7 +66,11 @@ case "$ACTION" in
         fi
 
         # 4. Khởi chạy ngầm độc lập (detached background)
-        if [[ "$EXP_NAME" == *"cfm"* ]]; then
+        if [[ "$EXP_NAME" == *"adapter"* ]]; then
+            # Adapter âm thanh Việt -> embedding NLLB (bước 1 hướng two-pass), VD: adapter_nllb
+            SCRIPT="train_adapter.py"
+            CONFIG="configs/adapter_nllb.yaml"
+        elif [[ "$EXP_NAME" == *"cfm"* ]]; then
             SCRIPT="train_cfm.py"
             if [ -f "configs/stage1_cfm_en.yaml" ]; then
                 CONFIG="configs/stage1_cfm_en.yaml"

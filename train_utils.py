@@ -626,8 +626,10 @@ class HFEnViSpeechPipeline:
     ROWS_PER_SHARD = 6000          # cv27: 522k dòng / 87 shard
 
     def __init__(self, repo="huybik/en-vi-speech", source="cv27", shards=10, max_sec=30.0, min_sec=1.0,
-                 shuffle_buffer=2000, seed=0, prefetch=512, name=None, split="train", loop=True):
+                 shuffle_buffer=2000, seed=0, prefetch=512, name=None, split="train", loop=True, audio_lang="en"):
         self.repo, self.source, self.shards = repo, source, int(shards)
+        # audio_lang = "en": audio Anh THẬT (mặc định) | "vi": audio Việt TỔNG HỢP (cùng âm sắc, dùng cho adapter)
+        self.audio_col, self.dur_col = f"{audio_lang}_audio", f"{audio_lang}_duration_s"
         self.max_sec, self.min_sec = float(max_sec), float(min_sec)
         self.shuffle_buffer, self.seed = int(shuffle_buffer), int(seed)
         self.split, self.loop = split, bool(loop)       # validation: 1 shard, KHÔNG xáo, không lặp (đánh giá cố định)
@@ -650,11 +652,11 @@ class HFEnViSpeechPipeline:
         from datasets import load_dataset, Audio
         kw = dict(data_files={"train": self.files}, split="train", streaming=True)
         try:
-            ds = load_dataset(self.repo, columns=["id", "en_audio", "text_en", "text_vi", "en_duration_s"], **kw)
+            ds = load_dataset(self.repo, columns=["id", self.audio_col, "text_en", "text_vi", self.dur_col], **kw)
         except Exception:
             ds = load_dataset(self.repo, **kw)
         try:
-            ds = ds.cast_column("en_audio", Audio(decode=False))
+            ds = ds.cast_column(self.audio_col, Audio(decode=False))
         except Exception:
             pass
         if self.shuffle_buffer > 0:
@@ -678,7 +680,7 @@ class HFEnViSpeechPipeline:
                 for row in ds:
                     if self._stop:
                         return
-                    dur = float(row.get("en_duration_s") or 0.0)
+                    dur = float(row.get(self.dur_col) or 0.0)
                     en, vi = (row.get("text_en") or "").strip(), (row.get("text_vi") or "").strip()
                     if not en or not vi:
                         continue
@@ -686,7 +688,7 @@ class HFEnViSpeechPipeline:
                         self.n_skipped_long += int(dur > self.max_sec)
                         continue
                     try:
-                        w = self._decode(row["en_audio"])
+                        w = self._decode(row[self.audio_col])
                     except Exception:
                         self.n_decode_errors += 1
                         continue
