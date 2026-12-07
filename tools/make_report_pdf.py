@@ -40,7 +40,7 @@ story += B([
     "<b>Tốt tới đâu:</b> cùng khối dịch, S2A + Vocos (~54M) đạt 17.08 so với XTTS (~467M) 19.69 và F5-TTS (~336M) 18.41 — "
     "nhỏ hơn 6–9 lần, nhanh nhất, chỉ kém 1.3–2.6 BLEU.",
     "<b>Còn yếu ở đâu:</b> khâu tiếng nói làm mất ~5 BLEU (XTTS mất ~1) và giọng giống nguồn kém hơn (SECS 0.68 so với 0.85). "
-    "Đang thử các núm chỉ-suy-luận (tốc độ nói, đọc số thành chữ) để thu hẹp.",
+    "Đã thử các núm chỉ-suy-luận (tốc độ nói, đọc số thành chữ): chỉ giúp trong mức dao động → phần chênh nằm ở chất lượng CFM / điều kiện c.",
 ])
 
 # ---------------------------------------------------------------- 2
@@ -161,6 +161,8 @@ story.append(table([
     ["F5-TTS, cùng khối dịch nhẹ", "PhoWhisper-small + NLLB", "19.73", "18.41", "93%", "0.88", "0.26"],
     ["<b>Hệ đề xuất, khối dịch nhẹ</b>", "PhoWhisper-small + NLLB", "19.73", "<b>17.08</b>", "87%", "0.67", "<b>0.066</b>"],
 ], [46, 44, 15, 19, 16, 17, 17], shade=[(3, GOOD), (6, GOOD)]))
+story.append(P("Lưu ý độ tin cậy: chạy lại đúng cùng cấu hình cho 17.08 và 16.43 (CFM lấy mẫu ngẫu nhiên) → chênh dưới ~1 BLEU "
+               "giữa các hệ coi như ngang nhau; số cuối sẽ lấy trung bình nhiều lần chạy.", "small"))
 story.append(P("S2TT = BLEU câu dịch (văn bản). ASR-BLEU = Whisper nghe lại audio sinh ra rồi chấm. Giữ lại = ASR-BLEU / S2TT. "
                "SECS = độ giống giọng nguồn. RTF = thời gian xử lý / độ dài audio.", "small"))
 story.append(P("So sánh công bằng nhất: chỉ khác khối tạo tiếng nói (cùng PhoWhisper-small + NLLB, cùng câu dịch S2TT 19.73)", "h2"))
@@ -196,10 +198,10 @@ story.append(table([
     ["Hướng", "Mục tiêu", "Trạng thái"],
     ["Fine-tune chung khối S2A (mở khóa CFM)", "CFM quen với điều kiện do Bridge tạo. Kết quả: val ASR-BLEU tốt nhất 23.55 < 24.61 "
      "(bản gốc) → CFM sinh Mel “trung bình” hơn, kém rõ chữ. Giữ bản gốc", "đã thử, không giúp"],
-    ["Núm tốc độ nói (length_scale 1.0 / 1.1 / 1.2)", "Kéo dài thời lượng ký tự cho rõ chữ hơn; chỉ đổi lúc suy luận, không train lại",
-     "code xong, đang quét"],
-    ["Đọc số thành chữ trước khi vào Bridge", "Bridge đọc số kém (ít gặp lúc train); FLEURS nhiều năm, phần trăm, số tiền",
-     "code xong, đang quét"],
+    ["Núm tốc độ nói (length_scale 1.1 / 1.2)", "Nói chậm cho rõ chữ. Kết quả: 15.9–16.6, không hơn mốc → thời lượng dự đoán đã sát; giữ 1.0",
+     "đã thử, không giúp"],
+    ["Đọc số thành chữ trước khi vào Bridge", "+0.3 đến +0.7 BLEU, cùng chiều ở mọi tốc độ nhưng nằm trong dao động giữa các lần chạy; "
+     "vô hại → bật cho bản cuối", "đã thử, giúp nhẹ"],
     ["Dấu câu giữa câu → khoảng lặng", "Có chỗ ngắt nghỉ tự nhiên, nghe rõ hơn với câu dài", "ý tưởng, chưa làm"],
     ["Adapter: encoder âm thanh Việt → embedding đầu vào NLLB (bản 1: học thẳng dịch)",
      "Bỏ văn bản Việt trung gian. Kết quả S2TT test: <b>13.21</b> so với đường chữ <b>20.01</b> (−6.8). Overfit vì chỉ ~3k câu Việt "
