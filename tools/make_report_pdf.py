@@ -34,6 +34,14 @@ story.append(boxed(P(
     "<b>Kết quả:</b> với khối dịch mạnh, hệ đạt <b>ASR-BLEU 22.41</b> (Seamless 25.28, cascade mạnh nhất 26.77), "
     "<b>nhanh nhất</b> (RTF 0.10 so với 0.13–0.22), khối sinh tiếng nói nhỏ hơn XTTS ~10 lần. "
     "Đổi khối dịch <b>không cần train lại</b> S2A.", "box"), GOOD))
+story.append(P("Ba ý chính khi trình bày (1 phút)", "h2"))
+story += B([
+    "<b>Mình làm gì:</b> khối sinh tiếng nói S2A ~41M tham số, đọc trực tiếp “nghĩa” từ mô hình dịch và nói ra tiếng Anh bằng giọng người nói Việt.",
+    "<b>Tốt tới đâu:</b> cùng khối dịch, S2A + Vocos (~54M) đạt 17.08 so với XTTS (~467M) 19.69 và F5-TTS (~336M) 18.41 — "
+    "nhỏ hơn 6–9 lần, nhanh nhất, chỉ kém 1.3–2.6 BLEU.",
+    "<b>Còn yếu ở đâu:</b> khâu tiếng nói làm mất ~5 BLEU (XTTS mất ~1) và giọng giống nguồn kém hơn (SECS 0.68 so với 0.85). "
+    "Đang thử các núm chỉ-suy-luận (tốc độ nói, đọc số thành chữ) để thu hẹp.",
+])
 
 # ---------------------------------------------------------------- 2
 story.append(P("2. Kiến trúc hiện tại", "h1"))
@@ -116,6 +124,19 @@ story.append(table([
     ["Lấy mẫu CFM", "— (loss không lấy mẫu)", "Nhiệt độ 0.667"],
 ], [30, 72, 72]))
 
+story.append(P("3.4 Văn bản tiếng Anh được chuẩn hóa thế nào trước khi vào Bridge", "h2"))
+story.append(table([
+    ["Thành phần", "NLLB (vector ngữ nghĩa)", "Id ký tự cho Bridge", "Ảnh hưởng"],
+    ["Chữ hoa (NASA, Paris)", "Giữ nguyên — NLLB đọc câu có chữ hoa", "Đưa về chữ thường (bảng chỉ có a–z ' 0–9 và dấu cách)",
+     "Không mất thông tin: nghĩa tên riêng nằm trong vector NLLB; train và dùng xử lý giống nhau"],
+    ["Dấu câu (, . ? !)", "Giữ nguyên", "Bị bỏ (không có trong bảng)",
+     "Không có đơn vị ngắt nghỉ → dễ đọc liền mạch. Ý tưởng: coi dấu câu giữa câu là đơn vị lặng"],
+    ["Chữ số, ký hiệu (2019, 45%, $1)", "Mặc định giữ nguyên", "Mặc định là ký tự số (ít gặp lúc train → đọc kém)",
+     "<b>Mới:</b> tùy chọn đọc thành chữ (“twenty nineteen”, “forty five percent”); chữ hoa và phần chữ không đổi"],
+], [30, 40, 46, 58]))
+story.append(P("Câu dịch dùng để tính S2TT và câu tham chiếu không bao giờ bị sửa; ASR-BLEU chuẩn hóa cả hai phía (chữ thường, bỏ dấu "
+               "câu) trước khi chấm, nên chuẩn hóa chỉ tác động qua việc audio có rõ hơn hay không.", "small"))
+
 story.append(P("Ba lựa chọn then chốt làm hệ chạy tốt", "h2"))
 story += B([
     "<b>Đọc ngữ nghĩa từ mô hình dịch, không học dịch từ đầu.</b> Bridge nhận trạng thái ẩn của NLLB thay vì tự học dịch "
@@ -142,6 +163,15 @@ story.append(table([
 ], [46, 44, 15, 19, 16, 17, 17], shade=[(3, GOOD), (6, GOOD)]))
 story.append(P("S2TT = BLEU câu dịch (văn bản). ASR-BLEU = Whisper nghe lại audio sinh ra rồi chấm. Giữ lại = ASR-BLEU / S2TT. "
                "SECS = độ giống giọng nguồn. RTF = thời gian xử lý / độ dài audio.", "small"))
+story.append(P("So sánh công bằng nhất: chỉ khác khối tạo tiếng nói (cùng PhoWhisper-small + NLLB, cùng câu dịch S2TT 19.73)", "h2"))
+story.append(table([
+    ["Khối tạo tiếng nói", "Tham số", "ASR-BLEU", "Giữ lại", "SECS", "RTF cả hệ"],
+    ["XTTS-v2 (tự hồi quy)", "~467M", "19.69", "~100%", "0.86", "0.21"],
+    ["F5-TTS (flow matching)", "~336M", "18.41", "93%", "0.88", "0.26"],
+    ["<b>S2A đề xuất + Vocos</b>", "<b>~54M</b>", "<b>17.08</b>", "87%", "0.67", "<b>0.066</b>"],
+], [48, 22, 22, 22, 20, 26], shade=[(3, GOOD)]))
+story.append(P("Lưu ý khi trình bày: “nhẹ” là nói về <b>khối tạo tiếng nói</b>. Cả hệ vẫn kéo theo ASR + mô hình dịch (và NLLB làm bộ mã hóa "
+               "ngữ nghĩa), nên tổng tham số không nhỏ hơn cascade; lợi thế cả hệ là <b>tốc độ</b>.", "small"))
 story += B([
     "<b>Cùng câu dịch</b> với cascade mạnh (S2TT 27.61): hệ kém 4.4 BLEU, nhanh hơn ~2 lần. Theo từng khâu (khối dịch nhẹ): "
     "Bridge làm mất ~3%, CFM ~10% → khoảng cách với XTTS nằm chủ yếu ở CFM.",
@@ -166,6 +196,11 @@ story.append(table([
     ["Hướng", "Mục tiêu", "Trạng thái"],
     ["Fine-tune chung khối S2A (mở khóa CFM)", "CFM quen với điều kiện do Bridge tạo. Kết quả: val ASR-BLEU tốt nhất 23.55 < 24.61 "
      "(bản gốc) → CFM sinh Mel “trung bình” hơn, kém rõ chữ. Giữ bản gốc", "đã thử, không giúp"],
+    ["Núm tốc độ nói (length_scale 1.0 / 1.1 / 1.2)", "Kéo dài thời lượng ký tự cho rõ chữ hơn; chỉ đổi lúc suy luận, không train lại",
+     "code xong, đang quét"],
+    ["Đọc số thành chữ trước khi vào Bridge", "Bridge đọc số kém (ít gặp lúc train); FLEURS nhiều năm, phần trăm, số tiền",
+     "code xong, đang quét"],
+    ["Dấu câu giữa câu → khoảng lặng", "Có chỗ ngắt nghỉ tự nhiên, nghe rõ hơn với câu dài", "ý tưởng, chưa làm"],
     ["Adapter: encoder âm thanh Việt → embedding đầu vào NLLB",
      "Bỏ văn bản Việt trung gian (two-pass như SeamlessM4T); sau đó fine-tune đầu–cuối adapter + S2A", "code xong, chờ GPU"],
 ], [56, 92, 26]))
