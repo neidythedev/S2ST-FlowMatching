@@ -164,7 +164,8 @@ story += B([
 story.append(P("6. Đang làm và câu hỏi cho thầy", "h1"))
 story.append(table([
     ["Hướng", "Mục tiêu", "Trạng thái"],
-    ["Fine-tune chung Bridge + CFM", "CFM quen với điều kiện do Bridge tạo → giảm phần mất ở khâu tiếng nói", "đang train"],
+    ["Fine-tune chung khối S2A (mở khóa CFM)", "CFM quen với điều kiện do Bridge tạo. Kết quả: val ASR-BLEU tốt nhất 23.55 < 24.61 "
+     "(bản gốc) → CFM sinh Mel “trung bình” hơn, kém rõ chữ. Giữ bản gốc", "đã thử, không giúp"],
     ["Adapter: encoder âm thanh Việt → embedding đầu vào NLLB",
      "Bỏ văn bản Việt trung gian (two-pass như SeamlessM4T); sau đó fine-tune đầu–cuối adapter + S2A", "code xong, chờ GPU"],
 ], [56, 92, 26]))
