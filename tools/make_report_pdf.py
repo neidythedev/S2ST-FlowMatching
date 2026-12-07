@@ -66,17 +66,56 @@ story.append(table([
 ], [27, 45, 18, 22, 62], shade=[(4, GOOD), (5, GOOD)]))
 
 # ---------------------------------------------------------------- 3
-story.append(P("3. Cơ chế hoạt động", "h1"))
-story.append(P("Huấn luyện hai giai đoạn", "h2"))
+story.append(PageBreak())
+story.append(P("3. Luồng suy luận, luồng train và các loss", "h1"))
+story.append(P("3.1 Suy luận (lúc dùng thật — không có audio tiếng Anh)", "h2"))
+story.append(code(
+    "1. audio Việt ──PhoWhisper──► lời chép Việt ──NLLB / VinAI──► câu Anh\n"
+    "2. NLLB decoder chạy ép trên câu Anh ──► vector ngữ nghĩa h (1024 chiều/token) ──► tách thành chuỗi KÝ TỰ\n"
+    "3. giọng s = spk_encoder( encoder PhoWhisper(audio Việt) )                         (vector 192 chiều)\n"
+    "4. BRIDGE: ký tự ──Transformer──► μ (mỗi ký tự 1 vector) ──DurationPredictor(μ, s)──► d̂ (số frame mỗi ký tự)\n"
+    "           ──kéo dài μ theo d̂──► refiner (conv) ──► điều kiện c [512 × T]\n"
+    "5. CFM: x0 ~ N(0, 0.667²) ──giải ODE 32 bước theo v_θ(x_t, t, c, s)──► Mel [100 × T]\n"
+    "6. Vocos: Mel ──► audio Anh 24 kHz"))
+story.append(P("3.2 Train Stage 1 — dạy CFM “phát âm” (chỉ dùng audio tiếng Anh)", "h2"))
+story.append(code(
+    "audio Anh ──PhoWhisper encoder (đóng băng)──► cond_proj ──► c*  (điều kiện “hoàn hảo”, lấy từ chính audio)\n"
+    "audio Anh ──► Mel thật x1 ;  x0 ~ N(0, I) ;  t ~ U(0, 1) ;  x_t = (1 − t)·x0 + t·x1\n"
+    "CFM dự đoán vận tốc v_θ(x_t, t, c*, s)  ──so với──►  x1 − x0         (train: CFM, cond_proj, spk_encoder)"))
+story.append(P("3.3 Train Stage 2 — dạy Bridge tạo ra đúng điều kiện đó từ văn bản (CFM, NLLB, PhoWhisper đóng băng)", "h2"))
+story.append(code(
+    "câu Việt + câu Anh THAM CHIẾU ──NLLB──► h ──BRIDGE──► μ, d̂, c\n"
+    "audio Anh đích ──Stage 1 (đóng băng)──► nhãn c*, giọng s, Mel thật x1\n"
+    "audio Anh đích ──wav2vec2 forced alignment──► d (số frame THẬT của từng ký tự) → Bridge kéo dài μ theo d\n"
+    "c ──CFM đóng băng──► L_CFM   ;   c vs c* ──► L_cond\n"
+    "μ vs c*, Mel ──► L_prior, L_prior_mel   ;   d̂ vs d ──► L_dur"))
 story.append(table([
-    ["Giai đoạn", "Train gì", "Học thế nào", "Dữ liệu"],
-    ["<b>Stage 1</b>", "CFM",
-     "Điều kiện c* lấy từ chính audio Anh (encoder PhoWhisper → cond_proj). CFM học đi từ nhiễu tới Mel thật: "
-     "L = MSE(v<sub>θ</sub>(x<sub>t</sub>, t, c*, giọng), x<sub>1</sub> − x<sub>0</sub>)", "FLEURS tiếng Anh (~7.5 giờ)"],
-    ["<b>Stage 2</b>", "Bridge (CFM đóng băng)",
-     "Bridge phải tạo ra c giống c* chỉ từ văn bản: L = L<sub>CFM</sub> (qua CFM đóng băng) + L1(c, c*) + 2 loss prior "
-     "+ 0.1·L<sub>dur</sub> (thời lượng từ forced alignment wav2vec2)", "FLEURS Việt–Anh (~2.9k cặp)"],
-], [20, 28, 92, 34]))
+    ["Loss", "Công thức (ý)", "Dạy phần nào", "Vai trò"],
+    ["<b>L_CFM</b> (Stage 1)", "MSE( v_θ(x_t, t, c*, s), x1 − x0 )", "CFM",
+     "CFM học biến nhiễu thành Mel tiếng Anh, được điều khiển bởi c và giọng s"],
+    ["<b>L_CFM</b> (Stage 2), ×1", "như trên nhưng điều kiện là c do Bridge tạo", "Bridge (gradient đi xuyên CFM đóng băng)",
+     "Mục tiêu cuối: c của Bridge phải giúp CFM tái tạo đúng Mel. CFM đóng vai “giám khảo âm học”"],
+    ["<b>L_cond</b>, ×1", "L1(c, c*)", "Đầu ra cuối của Bridge",
+     "Nhãn trực tiếp từng frame, đúng thứ CFM đã quen ở Stage 1 (chưng cất). Ổn định hơn L_CFM vốn nhiễu"],
+    ["<b>L_prior</b>, ×1", "L1(μ kéo dài theo d, c*)", "Encoder ký tự (trước refiner)",
+     "Mỗi ký tự tự mang thông tin âm học của nó; refiner chỉ còn nối các ký tự cho mượt"],
+    ["<b>L_prior_mel</b>, ×1", "L1(mel_head(μ) kéo dài, Mel chuẩn hóa)", "Encoder ký tự + mel_head",
+     "Ép μ phản ánh âm thanh thật của ký tự (như Matcha-TTS); vai trò phụ"],
+    ["<b>L_dur</b>, ×0.1", "MSE(log d̂, log d)", "Bộ dự đoán thời lượng (nhận giọng s)",
+     "Lúc dùng phải tự đoán mỗi ký tự dài bao lâu; tốc độ đọc khác nhau theo người nên nhận giọng"],
+], [27, 42, 37, 68]))
+story.append(P("Vì sao không lấy L_cond làm thước đo chính: c* chứa cả thông tin riêng của bản ghi (giọng, micro, ngữ điệu) mà văn bản "
+               "không đoán được — đo trên 40 câu × 3 người đọc, sàn của L_cond ≈ 0.30 (Bridge đang ở ~0.40). Vì vậy chọn mô hình theo "
+               "ASR-BLEU (nghe lại audio sinh ra).", "small"))
+story.append(P("Lệch giữa lúc train và lúc dùng (đã biết, đang xử lý)", "h2"))
+story.append(table([
+    ["", "Lúc train Stage 2", "Lúc dùng thật"],
+    ["Câu Anh", "Câu tham chiếu (audio đọc đúng câu này)", "Câu do máy dịch"],
+    ["Thời lượng", "Thật, từ forced alignment", "Bridge tự đoán (d̂)"],
+    ["Giọng", "Giọng của audio Anh đích", "Giọng của audio Việt nguồn"],
+    ["Lấy mẫu CFM", "— (loss không lấy mẫu)", "Nhiệt độ 0.667"],
+], [30, 72, 72]))
+
 story.append(P("Ba lựa chọn then chốt làm hệ chạy tốt", "h2"))
 story += B([
     "<b>Đọc ngữ nghĩa từ mô hình dịch, không học dịch từ đầu.</b> Bridge nhận trạng thái ẩn của NLLB thay vì tự học dịch "
