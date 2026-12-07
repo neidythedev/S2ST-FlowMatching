@@ -104,7 +104,7 @@ from train_utils import (
     encode_whisper, latent_lengths, mel_lengths, length_mask, masked_mse, masked_l1,
     EnglishASR, corpus_wer, resample_24k_to_16k_fft, sync_to_drive,
     EN_CTC_VOCAB, en_text_to_ids, ctc_greedy_decode, char_error_rate, CTCCharAligner,
-    HFEnViSpeechPipeline,
+    HFEnViSpeechPipeline, spoken_en,
 )
 
 # Tee output để vừa hiển thị terminal vừa ghi log file
@@ -625,6 +625,7 @@ class MASBridge(nn.Module):
         # thuộc tính tương thích với CrossAttentionBridge (meta / loader / log)
         self.query_mode, self.norm_mode, self.ctc_vocab, self.ctc_head = "mas", "prenorm", 0, None
         self.dur_range = (1.0, 1.0)
+        self.length_scale = 1.0   # chỉ suy luận: >1 = nói chậm hơn (kéo dài mọi ký tự), như length_scale của Glow/Matcha-TTS
         self.char_vocab = int(char_vocab or 0)
         self.in_dim = int(in_dim)
         self.src_proj = nn.Linear(in_dim - 1 if self.char_vocab > 0 else in_dim, hidden_dim)
@@ -772,7 +773,7 @@ class MASBridge(nn.Module):
                     "mean_dur": float((dur.sum() / keepf.sum().clamp(min=1.0))),
                 }
         else:
-            w = torch.exp(logw).clamp(min=1.0) * keepf
+            w = torch.exp(logw).clamp(min=1.0) * keepf * float(getattr(self, "length_scale", 1.0))
             if tgt_lengths is not None or target_len is not None:
                 tot = (torch.as_tensor([int(v) for v in tgt_lengths], device=dev, dtype=torch.float32)
                        if tgt_lengths is not None else torch.full((B,), float(target_len), device=dev))
@@ -1642,6 +1643,10 @@ def main():
     # 07/12: nhiệt độ 1.0 -> 0.667 đưa Case 4 từ 10.95 lên 17.08 -> phải đo val đúng cách lấy mẫu sẽ dùng thật.
     parser.add_argument("--temperature", type=float, default=None,
                         help="Nhiệt độ nhiễu khởi tạo CFM khi đo val (ghi đè training.sample_temperature)")
+    parser.add_argument("--length-scale", type=float, default=1.0,
+                        help="Chỉ khi SINH audio (val/--eval-ckpt): nhân thời lượng dự đoán (>1 = nói chậm hơn)")
+    parser.add_argument("--spoken-norm", action="store_true",
+                        help="Chỉ khi đo val (eval_text mt): đổi chữ số/ký hiệu trong câu Anh thành chữ trước khi tách ký tự")
     parser.add_argument("--cfg", type=float, default=None,
                         help="Classifier-free guidance khi đo val (ghi đè training.cfg_strength; cần CFM train có bỏ điều kiện)")
     parser.add_argument("--overfit-steps", type=int, default=800,
@@ -1726,10 +1731,12 @@ def main():
     def semantic_feats(vi_texts, en_texts, mode):
         """mode 'ref': câu Anh tham chiếu (cận trên: dịch hoàn hảo) | 'mt': NLLB tự dịch câu Việt (thực tế hơn)."""
         en_use = list(en_texts) if mode == "ref" else sem_src.translate(vi_texts)
+        # Đọc số thành chữ chỉ cho bản sao vào Bridge lúc đo (mode mt); en_use trả về giữ nguyên để tính S2TT
+        en_units = [spoken_en(x) for x in en_use] if (args.spoken_norm and mode == "mt") else en_use
         if sem_unit == "char":
-            h, lens = sem_src.char_states(vi_texts, en_use)
+            h, lens = sem_src.char_states(vi_texts, en_units)
         else:
-            h, lens = sem_src.states(vi_texts, en_use)
+            h, lens = sem_src.states(vi_texts, en_units)
         return h.to(dtype=dtype), lens, en_use
 
     # 2. Khởi tạo mô hình ViEnS2STSystem
@@ -2236,6 +2243,9 @@ def main():
     _g = args.cfg if args.cfg is not None else train_cfg.get("cfg_strength", 0.0)
     model.sample_temperature, model.cfg_strength = float(_t), float(_g)
     print(f"🎛️ Lấy mẫu CFM khi đo val: nhiệt độ {model.sample_temperature} | CFG {model.cfg_strength}")
+    if hasattr(model.bridge, "length_scale"):
+        model.bridge.length_scale = float(args.length_scale)
+        print(f"🗣️ Khi đo val: length_scale {args.length_scale} | đọc số thành chữ: {'BẬT' if args.spoken_norm else 'tắt'}")
     en_asr = EnglishASR(device)
     vocos_eval = None
     sync_enabled = bool(train_cfg.get("sync_drive", True)) and not args.smoke_test

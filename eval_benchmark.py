@@ -306,6 +306,7 @@ except ImportError as e:
     sys.exit(1)
 
 # Import module hệ thống từ train_bridge.py
+from train_utils import spoken_en
 from train_bridge import (
     ViEnS2STSystem, EnViS2STSystem, CrossAttentionBridge, ToneAwareBridge, load_stage1_into, load_stage2_into,
     NLLBSemanticSource,
@@ -810,6 +811,10 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
     model.sample_temperature, model.sway_coef, model.cfg_strength = args.temperature, args.sway, args.cfg
     if (args.temperature, args.sway, args.cfg) != (1.0, 0.0, 0.0):
         print(f"🎛️ Lấy mẫu CFM: nhiệt độ {args.temperature} | sway {args.sway} | CFG {args.cfg} | {args.num_steps} bước")
+    if hasattr(model.bridge, "length_scale"):
+        model.bridge.length_scale = float(args.length_scale)
+    if args.length_scale != 1.0 or args.spoken_norm:
+        print(f"🗣️ Tốc độ nói: length_scale {args.length_scale} | đọc số thành chữ: {'BẬT' if args.spoken_norm else 'tắt'}")
 
     # Encoder phía đích (Stage 1 có thể dùng encoder khác PhoWhisper, VD openai/whisper-small).
     # Speaker lúc suy luận = spk_encoder(encoder_đích(audio NGUỒN)) — đúng cách lúc train Stage 2.
@@ -887,10 +892,12 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
                     mt_en_hyp = translate_text_vi2en(sem_mt[0], sem_mt[1], sem_mt[2], asr_vi_hyp or ".", device)
                 else:
                     mt_en_hyp = sem_src.translate([asr_vi_hyp or "."])[0]
+                # Bản sao đưa vào Bridge (có thể đọc số thành chữ); mt_en_hyp giữ nguyên để tính S2TT-BLEU
+                en_units = spoken_en(mt_en_hyp) if args.spoken_norm else mt_en_hyp
                 if sem_cfg.get("unit", "token") == "char":
-                    h_sem, l_sem = sem_src.char_states([asr_vi_hyp or "."], [mt_en_hyp])
+                    h_sem, l_sem = sem_src.char_states([asr_vi_hyp or "."], [en_units])
                 else:
-                    h_sem, l_sem = sem_src.states([asr_vi_hyp or "."], [mt_en_hyp])
+                    h_sem, l_sem = sem_src.states([asr_vi_hyp or "."], [en_units])
                 gen_mel = model.inference(h_sem.to(dtype=dtype), speaker_emb=spk_emb, num_steps=args.num_steps,
                                           src_lengths=l_sem)
             else:
@@ -995,6 +1002,8 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
         summary["semantic_asr_model"] = getattr(args, "sem_asr_model", "vinai/PhoWhisper-small")
         summary["semantic_mt"] = getattr(args, "sem_mt", "nllb")
         summary["sample_temperature"] = args.temperature
+        summary["length_scale"] = args.length_scale
+        summary["spoken_norm"] = bool(args.spoken_norm)
         print(f"\nℹ️ Bản ngữ nghĩa: S2TT-BLEU của lượt dịch ({summary['semantic_asr_model']} + {summary['semantic_mt']}) = {summary['semantic_s2tt_bleu']} "
               f"| ASR-BLEU audio sinh ra = {summary['corpus_asr_bleu']}")
 
@@ -2235,6 +2244,11 @@ def main():
                         help="Kịch bản thử nghiệm: '0' (MMS-TTS), '6'/'xtts' (XTTS-v2), '7'/'f5'/'f5tts' (F5-TTS), 'sota'/'both_tts' (Cả XTTS & F5-TTS), '5' (SeamlessM4T), '4' (Đề xuất), '1'-'3' (Ablation), hoặc 'all'")
     parser.add_argument("--temperature", type=float, default=1.0,
                         help="Case 4/8: nhân nhiễu khởi tạo của CFM (1.0 = như cũ; Matcha/Grad-TTS hay dùng 0.667)")
+    parser.add_argument("--length-scale", type=float, default=1.0,
+                        help="Case 4: nhân thời lượng dự đoán của MASBridge (>1 = nói chậm hơn; 1.0 = như cũ)")
+    parser.add_argument("--spoken-norm", action="store_true",
+                        help="Case 4: đổi chữ số/ký hiệu trong câu Anh thành chữ TRƯỚC khi tách ký tự cho Bridge "
+                             "(bản dịch tính S2TT và câu tham chiếu không đổi)")
     parser.add_argument("--sway", type=float, default=0.0,
                         help="Case 4/8: hệ số sway sampling của F5-TTS (0 = lưới đều như cũ; F5 dùng -1)")
     parser.add_argument("--cfg", type=float, default=0.0,

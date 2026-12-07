@@ -302,6 +302,93 @@ def normalize_en(text):
     return re.sub(r"\s+", " ", t).strip()
 
 
+# ---- Chuẩn hóa "đọc thành lời" cho đầu vào Bridge (chỉ suy luận) ----
+# Bridge đọc theo KÝ TỰ: chữ số ("2019", "3.5", "45%") ít gặp lúc train nên phát âm kém -> đổi sang chữ.
+# CHỈ đổi các cụm số / ký hiệu; phần chữ giữ nguyên hoa/thường. Bản dịch dùng tính S2TT và câu tham chiếu
+# KHÔNG bị đụng tới (chỉ bản sao đưa vào char_states mới qua hàm này).
+_ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+         "sixteen seventeen eighteen nineteen").split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+_SCALES = [(10 ** 12, "trillion"), (10 ** 9, "billion"), (10 ** 6, "million"), (1000, "thousand")]
+_ORD_IRR = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth",
+            "nine": "ninth", "twelve": "twelfth"}
+
+
+def _int_words(n):
+    """Số nguyên không âm -> chữ tiếng Anh (1234 -> 'one thousand two hundred thirty four')."""
+    n = int(n)
+    if n < 20:
+        return _ONES[n]
+    if n < 100:
+        return _TENS[n // 10] + ("" if n % 10 == 0 else " " + _ONES[n % 10])
+    if n < 1000:
+        return _ONES[n // 100] + " hundred" + ("" if n % 100 == 0 else " " + _int_words(n % 100))
+    for v, name in _SCALES:
+        if n >= v:
+            rest = n % v
+            return _int_words(n // v) + " " + name + ("" if rest == 0 else " " + _int_words(rest))
+    return str(n)
+
+
+def _year_words(n):
+    """Năm 1100-2099: 1990 -> 'nineteen ninety', 2005 -> 'two thousand five', 2019 -> 'twenty nineteen'."""
+    hi, lo = divmod(n, 100)
+    if 2000 <= n <= 2009:
+        return _int_words(n)
+    if lo == 0:
+        return _int_words(hi) + " hundred"
+    return _int_words(hi) + " " + (("oh " + _ONES[lo]) if lo < 10 else _int_words(lo))
+
+
+def _ordinal_words(n):
+    w = _int_words(n).split()
+    last = w[-1]
+    if last in _ORD_IRR:
+        w[-1] = _ORD_IRR[last]
+    elif last.endswith("y"):
+        w[-1] = last[:-1] + "ieth"
+    else:
+        w[-1] = last + "th"
+    return " ".join(w)
+
+
+def spoken_en(text):
+    """Câu Anh -> dạng đọc thành lời: chữ số/ký hiệu -> chữ; phần chữ giữ nguyên (kể cả viết hoa)."""
+    t = str(text or "")
+
+    def num(m):
+        raw, cur, pct, ordsfx = m.group("num"), m.group("cur") or "", m.group("pct") or "", m.group("ord") or ""
+        plural = m.group("pl") or ""
+        digits = raw.replace(",", "")
+        try:
+            if ordsfx:
+                words = _ordinal_words(int(digits))
+            elif "." in digits:
+                a, b = digits.split(".", 1)
+                words = _int_words(int(a or 0)) + " point " + " ".join(_ONES[int(d)] for d in b)
+            else:
+                v = int(digits)
+                words = _year_words(v) if ("," not in raw and len(digits) == 4 and 1100 <= v <= 2099
+                                           and not cur and not pct) else _int_words(v)
+        except (ValueError, IndexError):
+            return m.group(0)
+        if plural:   # 1990s -> nineteen nineties
+            w = words.split()
+            w[-1] = (w[-1][:-1] + "ies") if w[-1].endswith("y") else (w[-1] + "s")
+            words = " ".join(w)
+        if pct:
+            words += " percent"
+        if cur:
+            unit = {"$": "dollars", "€": "euros", "£": "pounds"}[cur]
+            words += " " + (unit[:-1] if words == "one" else unit)
+        return words
+
+    t = re.sub(r"(?P<cur>[$€£])?(?P<num>\d+(?:,\d{3})*(?:\.\d+)?)(?P<ord>st|nd|rd|th)?(?P<pl>s)?(?P<pct>\s?%)?(?![\w])",
+               num, t)
+    t = t.replace("&", " and ").replace("%", " percent ")
+    return re.sub(r"\s+", " ", t).strip()
+
+
 # ---- CTC phụ trên văn bản tiếng Anh (chỉ dùng làm loss lúc train; suy luận KHÔNG cần text) ----
 EN_CTC_CHARS = " abcdefghijklmnopqrstuvwxyz'0123456789"   # id 0 = blank, ký tự thứ k -> id k+1
 EN_CTC_VOCAB = len(EN_CTC_CHARS) + 1
