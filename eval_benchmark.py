@@ -754,6 +754,7 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
     model = ViEnS2STSystem(encoder_dim=768, bridge_dim=512, bridge_layers=6, n_mels=100).to(device=device, dtype=dtype)
     model.eval()
     sem_src = sem_asr = sem_asr_proc = None   # chỉ dùng khi checkpoint Stage 2 là bản ngữ nghĩa (NLLB)
+    sem_mt = None                             # (tok, model, flavor) khi --sem-mt vinai
 
     # Case 1: Bridge ngẫu nhiên + CFM ngẫu nhiên | Case 2: Bridge ngẫu nhiên + CFM Stage 1
     # Case 3: Bridge đã train + CFM ngẫu nhiên    | Case 4: Bridge đã train + CFM Stage 1 (hệ đề xuất)
@@ -769,10 +770,16 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
             # Bản "hai lượt": audio Vi -> PhoWhisper CHÉP LỜI -> NLLB dịch -> trạng thái ẩn decoder NLLB -> Bridge -> c
             from transformers import WhisperForConditionalGeneration, WhisperProcessor
             sem_id = sem_cfg.get("model", "facebook/nllb-200-distilled-600M")
-            print(f"⏳ Checkpoint ngữ nghĩa: nạp ASR vinai/PhoWhisper-small + decoder dịch {sem_id}...")
+            asr_id = getattr(args, "sem_asr_model", None) or "vinai/PhoWhisper-small"
+            print(f"⏳ Checkpoint ngữ nghĩa: nạp ASR {asr_id} + decoder dịch {sem_id}...")
             sem_src = NLLBSemanticSource(sem_id, device, dtype)
-            sem_asr_proc = WhisperProcessor.from_pretrained("vinai/PhoWhisper-small")
-            sem_asr = WhisperForConditionalGeneration.from_pretrained("vinai/PhoWhisper-small").to(device=device, dtype=dtype).eval()
+            sem_asr_proc = WhisperProcessor.from_pretrained(asr_id)
+            sem_asr = WhisperForConditionalGeneration.from_pretrained(asr_id).to(device=device, dtype=dtype).eval()
+            if getattr(args, "sem_mt", "nllb") == "vinai":
+                sem_mt = load_mt_model("vinai", device)
+                if sem_mt[2] != "vinai":
+                    raise RuntimeError("--sem-mt vinai: không nạp được VinAI-Translate.")
+                print("ℹ️ Câu Anh do VinAI-Translate dịch; NLLB chỉ chạy ép trên câu đó để lấy trạng thái ẩn cho Bridge.")
             sem_asr.config.forced_decoder_ids = None
             if getattr(sem_asr, "generation_config", None) is not None:
                 sem_asr.generation_config.forced_decoder_ids = None
@@ -876,7 +883,10 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
                     ids_asr = sem_asr.generate(feats_asr, max_new_tokens=128)
                 asr_vi_hyp = sem_asr_proc.tokenizer.batch_decode(ids_asr, skip_special_tokens=True)[0].strip()
                 asr_vi_hyp = apply_vi_itn(asr_vi_hyp)
-                mt_en_hyp = sem_src.translate([asr_vi_hyp or "."])[0]
+                if sem_mt is not None:
+                    mt_en_hyp = translate_text_vi2en(sem_mt[0], sem_mt[1], sem_mt[2], asr_vi_hyp or ".", device)
+                else:
+                    mt_en_hyp = sem_src.translate([asr_vi_hyp or "."])[0]
                 if sem_cfg.get("unit", "token") == "char":
                     h_sem, l_sem = sem_src.char_states([asr_vi_hyp or "."], [mt_en_hyp])
                 else:
@@ -981,7 +991,11 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
     if sem_src is not None:
         # BLEU của chính bản dịch NLLB (cận trên của ASR-BLEU): tách lỗi DỊCH khỏi lỗi SINH ÂM THANH
         summary["semantic_s2tt_bleu"] = compute_corpus_bleu([r["semantic_mt_en"] for r in results], bleu_refs)
-        print(f"\nℹ️ Bản ngữ nghĩa: S2TT-BLEU của lượt dịch (PhoWhisper + NLLB) = {summary['semantic_s2tt_bleu']} "
+        summary["corpus_s2tt_bleu"] = summary["semantic_s2tt_bleu"]   # để bảng tổng hợp không in nan
+        summary["semantic_asr_model"] = getattr(args, "sem_asr_model", "vinai/PhoWhisper-small")
+        summary["semantic_mt"] = getattr(args, "sem_mt", "nllb")
+        summary["sample_temperature"] = args.temperature
+        print(f"\nℹ️ Bản ngữ nghĩa: S2TT-BLEU của lượt dịch ({summary['semantic_asr_model']} + {summary['semantic_mt']}) = {summary['semantic_s2tt_bleu']} "
               f"| ASR-BLEU audio sinh ra = {summary['corpus_asr_bleu']}")
 
     with open(os.path.join(out_case_dir, "metrics.json"), "w", encoding="utf-8") as f:
@@ -2257,6 +2271,13 @@ def main():
                         help="(Cũ) Một model 2-step duy nhất — nếu đặt sẽ ghi đè --s2tt-models.")
     parser.add_argument("--mt-model", type=str, default="auto", choices=["auto", "vinai", "nllb", "opus"],
                         help="Mô hình dịch máy (MT) cho 3-step & Case 0: 'vinai' (vinai/vinai-translate-vi2en-v2 SOTA), 'nllb' (facebook/nllb-200-distilled-600M), 'opus', hoặc 'auto' (ưu tiên VinAI -> NLLB)")
+    # Case 4 bản ngữ nghĩa: đổi khối dịch MÀ KHÔNG train lại Bridge. Bridge chỉ đọc trạng thái ẩn decoder NLLB
+    # chạy ép (teacher-forced) trên CÂU ANH -> câu Anh có thể đến từ ASR/MT khác; NLLB vẫn dùng để lấy trạng thái ẩn.
+    parser.add_argument("--sem-asr-model", type=str, default="vinai/PhoWhisper-small",
+                        help="Case 4: ASR Việt chép lời (VD vinai/PhoWhisper-large). Mặc định PhoWhisper-small.")
+    parser.add_argument("--sem-mt", type=str, default="nllb", choices=["nllb", "vinai"],
+                        help="Case 4: ai DỊCH ra câu Anh. 'nllb' (mặc định, như lúc train) | 'vinai' (VinAI-Translate dịch, "
+                             "NLLB chỉ chạy ép trên câu Anh đó để lấy trạng thái ẩn cho Bridge).")
     args = parser.parse_args()
     global VI_ITN
     VI_ITN = not args.no_vi_itn
