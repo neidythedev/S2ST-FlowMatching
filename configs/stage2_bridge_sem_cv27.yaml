@@ -56,6 +56,8 @@ training:
   log_interval_steps: 20
   val_pairs: 64           # tập validation CỐ ĐỊNH (FLEURS validation): val loss + ASR-BLEU (16 câu quá nhiễu, ±3-4 BLEU)
   eval_asr_every: 5       # mỗi 5 epoch: ASR-BLEU nhanh trên tập val
+  sample_temperature: 0.667  # nhiệt độ nhiễu CFM khi đo val (07/12: 1.0 -> 0.667 = Case 4 10.95 -> 17.08)
+  cfg_strength: 0.0       # CFG khi đo val (chỉ >0 khi CFM Stage 1 train có cond_drop_prob)
   max_train_pairs: 4000   # dùng toàn bộ cặp FLEURS train (trước chỉ 600)
   sync_drive: true
 

@@ -1632,6 +1632,12 @@ def main():
                              "wav2vec2) trên N cặp — mức Cond không thể xuống dưới khi chỉ biết văn bản")
     parser.add_argument("--cfm-ckpt", type=str, default="checkpoints/cfm_en-best.pth")
     parser.add_argument("--no-freeze-cfm", action="store_true")
+    # Cách lấy mẫu CFM khi ĐO ASR-BLEU val (chọn best checkpoint) — KHÔNG ảnh hưởng loss train.
+    # 07/12: nhiệt độ 1.0 -> 0.667 đưa Case 4 từ 10.95 lên 17.08 -> phải đo val đúng cách lấy mẫu sẽ dùng thật.
+    parser.add_argument("--temperature", type=float, default=None,
+                        help="Nhiệt độ nhiễu khởi tạo CFM khi đo val (ghi đè training.sample_temperature)")
+    parser.add_argument("--cfg", type=float, default=None,
+                        help="Classifier-free guidance khi đo val (ghi đè training.cfg_strength; cần CFM train có bỏ điều kiện)")
     parser.add_argument("--overfit-steps", type=int, default=800,
                         help="Số bước overfit 16 câu (mặc định 800; kiểm tra khả năng học sâu: 3000)")
     parser.add_argument("--overfit-lr", type=float, default=None,
@@ -2193,6 +2199,11 @@ def main():
             print(f"   🔁 NLLB dịch (dùng cho ASR-BLEU) | ref: {r_[:70]}\n                                   | mt : {h_[:70]}")
 
     eval_bleu_every = int(train_cfg.get("eval_asr_every", 5))
+    # Cách lấy mẫu CFM cho mọi lần SINH audio (val ASR-BLEU, --eval-ckpt); loss train không dùng các thuộc tính này.
+    _t = args.temperature if args.temperature is not None else train_cfg.get("sample_temperature", 1.0)
+    _g = args.cfg if args.cfg is not None else train_cfg.get("cfg_strength", 0.0)
+    model.sample_temperature, model.cfg_strength = float(_t), float(_g)
+    print(f"🎛️ Lấy mẫu CFM khi đo val: nhiệt độ {model.sample_temperature} | CFG {model.cfg_strength}")
     en_asr = EnglishASR(device)
     vocos_eval = None
     sync_enabled = bool(train_cfg.get("sync_drive", True)) and not args.smoke_test

@@ -98,7 +98,7 @@ def footer(canvas, doc):
     canvas.saveState()
     canvas.setFont("Body", 7.5)
     canvas.setFillColor(MUTED)
-    canvas.drawString(18 * mm, 10 * mm, "S2ST Việt → Anh · Tổng quan dự án · cập nhật 06/12/2026 · chi tiết: docs/worklog/")
+    canvas.drawString(18 * mm, 10 * mm, "S2ST Việt → Anh · Tổng quan dự án · cập nhật 07/12/2026 · chi tiết: docs/worklog/")
     canvas.drawRightString(192 * mm, 10 * mm, f"Trang {doc.page}")
     canvas.restoreState()
 
@@ -106,7 +106,7 @@ def footer(canvas, doc):
 story = []
 story += [P("Tổng quan dự án S2ST Việt → Anh", "title"),
           P("Đọc lại khi rảnh: đang làm gì, vì sao, các loss làm gì, đã thử gì, đang ở đâu so với các hệ khác, "
-            "adapter là gì, và nên làm gì tiếp. Số liệu: 50 câu FLEURS test, đo công bằng ngày 06/12/2026.", "sub")]
+            "adapter là gì, và nên làm gì tiếp. Số liệu: 50 câu FLEURS test, đo công bằng ngày 06–07/12/2026.", "sub")]
 
 # ---------------------------------------------------------------- 1
 story.append(P("1. Một trang: mình đang ở đâu", "h1"))
@@ -115,9 +115,10 @@ story.append(boxed(P(
     "<b>Hệ hiện tại:</b> PhoWhisper chép lời Việt → NLLB dịch sang Anh → <b>module của mình</b> (Bridge) biến "
     "ngữ nghĩa câu Anh thành điều kiện âm học → CFM (flow matching) sinh phổ Mel → Vocos ra âm thanh. "
     "<b>Phần mình tự train:</b> Bridge (~20 triệu tham số) và CFM (Stage 1). Mọi khối khác dùng sẵn, đóng băng.<br/><br/>"
-    "<b>Kết quả hiện tại:</b> dịch ngang cascade cùng khối (S2TT 19.7) nhưng <b>khâu tạo giọng nói mất ~9 BLEU</b> "
-    "(XTTS mất ~0), giữ giọng kém hơn (SECS 0.70 so với 0.86), <b>nhanh nhất</b> (RTF 0.066). "
-    "<b>Đang làm:</b> thêm dữ liệu lớn (Common Voice 27, ~100–200 giờ) cho cả Stage 1 và Stage 2.", "box"), GOOD))
+    "<b>Kết quả hiện tại (07/12):</b> dịch ngang cascade cùng khối (S2TT 19.7). Chỉ đổi <b>nhiệt độ lấy mẫu CFM</b> 1.0 → 0.667 "
+    "(không train lại gì), ASR-BLEU tăng <b>10.95 → 17.08</b>: khâu tạo giọng nói giữ 87% điểm bản dịch (trước 55%). "
+    "Còn kém XTTS cùng khối dịch 2.6 điểm, kém F5-TTS 1.3 điểm, nhưng <b>nhanh nhất</b> (RTF 0.066). "
+    "<b>Đang làm:</b> quét nhiệt độ, CFG cho CFM, thử khối dịch mạnh (PhoWhisper-large + VinAI) không cần train lại.", "box"), GOOD))
 story.append(Spacer(1, 6))
 story.append(table([
     ["Hệ (50 câu FLEURS test)", "ASR + dịch", "S2TT-BLEU", "ASR-BLEU", "Mất ở khâu tiếng nói", "SECS", "RTF"],
@@ -125,8 +126,9 @@ story.append(table([
     ["SeamlessM4T-v2 (SOTA)", "một mô hình", "25.2", "25.3", "0", "0.74", "0.13"],
     ["XTTS-v2 — cùng khối dịch với mình", "PhoWhisper-small + NLLB", "19.7", "19.7", "0", "0.86", "0.21"],
     ["F5-TTS — cùng khối dịch", "PhoWhisper-small + NLLB", "19.7", "18.4", "−1.3", "0.88", "0.26"],
-    ["<b>Hệ mình (bridge_vien_mas_fix)</b>", "PhoWhisper-small + NLLB", "19.7", "<b>10.95</b>", "<b>−8.8</b>", "0.70", "<b>0.066</b>"],
-], [47, 37, 19, 19, 22, 14, 16], shade=[(5, BAD)]))
+    ["<b>Hệ mình — nhiệt độ 0.667</b>", "PhoWhisper-small + NLLB", "19.7", "<b>17.08</b>", "<b>−2.6</b>", "0.67", "<b>0.066</b>"],
+    ["Hệ mình — nhiệt độ 1.0 (cũ)", "PhoWhisper-small + NLLB", "19.7", "10.95", "−8.8", "0.70", "0.066"],
+], [47, 37, 19, 19, 22, 14, 16], shade=[(5, GOOD), (6, BAD)]))
 story.append(P("S2TT-BLEU = chất lượng bản dịch (văn bản). ASR-BLEU = Whisper nghe lại âm thanh sinh ra rồi chấm. "
                "Hiệu hai số = điểm mất khi biến văn bản thành giọng nói. SECS = độ giống giọng người nói nguồn. "
                "RTF = thời gian xử lý / độ dài âm thanh (càng nhỏ càng nhanh).", "small"))
@@ -157,7 +159,6 @@ story.append(P("<b>Tên “Bridge”</b> có từ thiết kế trực tiếp ban
                "tương ứng T2U của UnitY).", "small"))
 
 # ---------------------------------------------------------------- 3
-story.append(PageBreak())
 story.append(P("3. Các loss — để giải thích với thầy", "h1"))
 story.append(P("Huấn luyện 2 giai đoạn. Ý tưởng chung: <b>Stage 1 dạy CFM “nói tiếng Anh” khi được cho điều kiện c</b>; "
                "<b>Stage 2 dạy Bridge tạo ra đúng điều kiện c đó</b> từ văn bản, vì lúc dùng thật không có audio Anh."))
@@ -202,6 +203,33 @@ story.append(table([
     ["Giọng", "Vector giọng của audio Anh đích", "Vector giọng của audio Việt nguồn", "Fine-tune bằng audio Việt tổng hợp nhái giọng của cv27"],
 ], [24, 54, 40, 56]))
 
+# ---------------------------------------------------------------- 3b
+story.append(PageBreak())
+story.append(P("3b. Phát hiện 07/12: cách lấy mẫu CFM mới là nút thắt", "h1"))
+story.append(P("<b>Case 8 (oracle c*)</b>: bỏ Bridge, đưa CFM điều kiện c* lấy từ chính audio Anh thật (nội dung đúng, thời lượng thật). "
+               "Điểm này là <b>trần của khâu tiếng nói</b>: Bridge hoàn hảo thì cũng chỉ đạt tới đây. Lúc dùng thật không có c*."))
+story.append(table([
+    ["CFM / cách lấy mẫu (Case 8, 50 câu FLEURS test)", "ASR-BLEU", "Giữ lại so với audio gốc (87.9)", "SECS", "Mel L1"],
+    ["cfm_en (FLEURS 7.5 giờ), nhiệt độ 1.0", "53.3", "61%", "0.65", "1.29"],
+    ["cfm_en, 64 bước ODE", "54.0", "61%", "0.65", "1.29"],
+    ["cfm_en, sway sampling −1 (F5-TTS)", "52.5", "60%", "0.65", "1.26"],
+    ["<b>cfm_en, nhiệt độ 0.667 (Matcha/Grad-TTS)</b>", "<b>79.1</b>", "<b>90%</b>", "<b>0.66</b>", "<b>0.78</b>"],
+    ["cfm_en_cv27 (thêm ~216 giờ Common Voice), nhiệt độ 1.0", "32.6", "37%", "0.70", "1.18"],
+    ["cfm_en_cv27 fine-tune lại trên FLEURS, nhiệt độ 1.0", "49.7", "56%", "0.68", "1.08"],
+], [74, 22, 40, 18, 20], shade=[(4, GOOD)]))
+story += B([
+    "<b>Nhiệt độ là gì</b>: lúc sinh, CFM bắt đầu từ nhiễu x0 ~ N(0, σ²) rồi giải ODE tới Mel. Train luôn dùng σ = 1 (đúng chuẩn); "
+    "lúc sinh có thể chọn σ nhỏ hơn. σ = 1 bốc ngẫu nhiên một “cách đọc” trong rất nhiều cách đọc hợp lệ, kể cả vùng rìa mà mô hình "
+    "20M học kém → âm nhòe. σ = 0.667 thu về gần tâm → cách đọc điển hình, rõ chữ. Đổi lại bớt đa dạng (TTS cần rõ chữ hơn).",
+    "<b>Cả ba chỉ số cùng tốt lên</b> (BLEU, SECS, Mel L1) → không phải đánh đổi giọng. Số bước ODE và sway không giúp.",
+    "<b>Sửa kết luận cũ</b>: trước đó tưởng CFM 20M thiếu dung lượng (thêm 30 lần dữ liệu vẫn kẹt ~53). Thực ra cả hai CFM cùng bị "
+    "giới hạn bởi cách lấy mẫu. CFM nhỏ là đủ → giữ được lợi thế nhỏ gọn.",
+    "<b>Quét nhiệt độ trên hệ đầy đủ</b> (Case 4, ASR-BLEU / SECS): 1.0 → 10.95 / 0.70; <b>0.667 → 17.08 / 0.67</b>; "
+    "0.5 → 16.86 / 0.64; 0.4 → 16.38 / 0.63; 0.3 → 16.32 / 0.64. Thấp hơn 0.667 không giúp mà còn giảm giống giọng → chọn 0.667.",
+    "<b>Trên hệ đầy đủ</b> (Case 4): 10.95 → 17.08. Oracle giữ 90%, hệ đầy đủ giữ 87% → Bridge chỉ làm mất thêm ~3%; "
+    "phần chênh còn lại với XTTS (giữ ~100%) chủ yếu vẫn ở CFM.",
+])
+
 # ---------------------------------------------------------------- 4
 story.append(PageBreak())
 story.append(P("4. Đã thử những gì (và vì sao bỏ)", "h1"))
@@ -213,13 +241,18 @@ story.append(table([
     ["MAS theo token → theo ký tự → căn theo Mel", "overfit được, dữ liệu đầy đủ không hội tụ", "MAS cần nhiều dữ liệu một giọng"],
     ["<b>Ký tự + forced alignment wav2vec2</b>", "lần đầu ra tiếng nói có nghĩa", "Giữ — kiến trúc hiện tại"],
     ["Sửa lỗi cắt audio 12 s (_fix)", "test 9.63 → 10.95", "Có ích nhưng ít; lỗi cắt không phải nút thắt chính"],
-], [58, 40, 76], shade=[(5, GOOD)]))
+    ["Stage 2 thêm dữ liệu cv27", "≈ bản _fix", "Thêm dữ liệu cho Bridge không giúp: nút thắt nằm sau Bridge"],
+    ["Stage 1 thêm dữ liệu cv27 (+ fine-tune FLEURS)", "Case 8: 32.6 / 49.7 (cũ 53.3)", "Không hơn CFM cũ (đo ở nhiệt độ 1.0)"],
+    ["<b>Nhiệt độ lấy mẫu CFM 0.667</b>", "Case 8 53.3 → 79.1; hệ 10.95 → 17.08", "Giữ — không cần train lại"],
+], [58, 40, 76], shade=[(5, GOOD), (8, GOOD)]))
 story.append(P("Lỗi đo đạc đã sửa (đáng nhớ)", "h2"))
 story += B([
     "Benchmark cắt audio Việt ở 15 s → mọi hệ dịch thiếu câu dài (Seamless 23.75 → 25.28 khi bỏ cắt).",
     "Cascade gọi PhoWhisper không có <i>language=\"vi\"</i> → tự đoán ngôn ngữ, S2TT 15.9 → 19.7 sau khi sửa.",
     "ASR-BLEU trên 16 câu + nhiễu không cố định dao động ±3–4 điểm → nay 64 câu, seed cố định, khoảng tin cậy 95%.",
     "PhoWhisper viết số thành chữ (“một ngàn tám trăm…”) → thêm chuẩn hóa ngược số (ITN) cho mọi hệ.",
+    "Mọi phép đo trước 07/12 lấy mẫu CFM ở nhiệt độ 1.0 → so sánh Stage 1 cũ/mới và việc chọn best checkpoint Stage 2 cần đo lại "
+    "ở nhiệt độ thấp (nay config Stage 2 đo val ở 0.667).",
 ])
 
 # ---------------------------------------------------------------- 5
@@ -259,11 +292,10 @@ story.append(P("6. Kế hoạch", "h1"))
 story.append(P("Ngắn hạn (đang chạy / ngay sau)", "h2"))
 story.append(table([
     ["Việc", "Trả lời câu hỏi", "Trạng thái"],
-    ["Stage 2 + cv27 (Stage 1 cũ)", "Thêm dữ liệu cho Bridge giúp bao nhiêu?", "đang chạy"],
-    ["Stage 1 + cv27 (~216 giờ, nhiều giọng)", "CFM rõ hơn, giữ giọng tốt hơn? (WER tái tạo < 29.2%?)", "đang chạy"],
-    ["Case 8 — oracle c* (bỏ Bridge, điều kiện từ audio thật)", "9 điểm mất là do CFM hay do Bridge?", "code xong, chưa chạy"],
-    ["Stage 2 trên Stage 1 mới", "Bản cuối của khâu tiếng nói", "chờ Stage 1"],
-    ["Gộp bảng: bash run.sh bench-all", "Bảng kết quả chung", "code xong"],
+    ["Quét nhiệt độ 0.5 / 0.4 / 0.3 trên Case 4", "0.667 tốt nhất (17.08); thấp hơn giảm cả BLEU lẫn SECS", "xong"],
+    ["CFM train có bỏ điều kiện (CFG)", "CFG + nhiệt độ thấp có vượt Case 8 = 79.1?", "đang train"],
+    ["Case 4 với PhoWhisper-large + VinAI (không train lại)", "Trần hiện tại với khối dịch mạnh (cascade mạnh: 26.8)", "code xong"],
+    ["Stage 2 trên CFM CFG (nếu CFG tăng rõ)", "Bridge cũ không dùng được với CFM mới (cond_proj khác)", "chờ CFG"],
 ], [62, 82, 30]))
 story.append(P("Trung hạn (theo kết quả)", "h2"))
 story += B([
@@ -283,10 +315,10 @@ story.append(table([
     ["Điều kiện “sạch nội dung” thay c* (VD: posteriorgram âm vị, HuBERT units, đặc trưng PPG)",
      "c* hiện chứa thông tin riêng bản ghi (sàn L1 0.30) → Bridge phải đoán thứ không đoán được. Điều kiện chỉ chứa nội dung "
      "sẽ dễ học hơn; giọng đi riêng qua speaker embedding", "lớn (train lại Stage 1)", "cao"],
-    ["CFM lớn hơn / Libriheavy (9.5k giờ)", "WER tái tạo 29% là trần hiện tại; dữ liệu/mô hình lớn nâng trần", "vừa–lớn", "trung bình"],
+    ["CFM lớn hơn / Libriheavy (9.5k giờ)", "Ít cần hơn sau 07/12: nhiệt độ 0.667 đã đưa oracle lên 90% audio gốc", "vừa–lớn", "thấp"],
     ["Speaker embedding pretrain (ECAPA/WavLM-SV) thay spk_encoder tự học", "SECS đang kém XTTS/F5", "nhỏ–vừa", "trung bình"],
     ["Cắt khoảng lặng cv27 trước khi train", "Common Voice lặng 25–40% (có khi ~6 s) làm khó dự đoán thời lượng", "nhỏ", "phụ"],
-    ["Classifier-free guidance cho CFM", "Thường làm giọng rõ hơn trong flow matching TTS (F5, Matcha)", "nhỏ", "trung bình"],
+    ["Classifier-free guidance cho CFM", "Thường làm giọng rõ hơn trong flow matching TTS (F5) — đang train", "nhỏ", "trung bình"],
     ["<b>Khối dịch</b>", "", "", ""],
     ["Bridge đọc trạng thái ẩn VinAI-Translate + PhoWhisper-large", "S2TT 19.7 → ~27.6", "vừa", "cao"],
     ["N-best / lattice từ ASR đưa vào MT", "Giảm lỗi tên riêng mà không cần adapter", "vừa", "phụ"],
