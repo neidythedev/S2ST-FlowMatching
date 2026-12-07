@@ -86,6 +86,8 @@ case "$ACTION" in
             if [[ "$EXP_NAME" == *"sem"* || "$EXP_NAME" == *"mas"* ]]; then CONFIG="configs/stage2_bridge_sem.yaml"; fi
             # Tên có "cv27" -> thêm dữ liệu huybik/en-vi-speech (Common Voice 27) cho Stage 2 (EXP05)
             if [[ "$EXP_NAME" == *"cv27"* ]]; then CONFIG="configs/stage2_bridge_sem_cv27.yaml"; fi
+            # Tên có "_ft" -> fine-tune CHUNG Bridge + CFM từ bridge_vien_mas_fix (VD bridge_vien_mas_fix_ft)
+            if [[ "$EXP_NAME" == *"_ft"* ]]; then CONFIG="configs/stage2_bridge_sem_ft.yaml"; fi
         fi
 
         echo "🚀 Đang khởi chạy '$EXP_NAME' (Script: $SCRIPT, Config: $CONFIG)..."

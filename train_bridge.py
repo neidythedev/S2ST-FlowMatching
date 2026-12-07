@@ -1632,6 +1632,12 @@ def main():
                              "wav2vec2) trên N cặp — mức Cond không thể xuống dưới khi chỉ biết văn bản")
     parser.add_argument("--cfm-ckpt", type=str, default="checkpoints/cfm_en-best.pth")
     parser.add_argument("--no-freeze-cfm", action="store_true")
+    # Fine-tune CHUNG Bridge + CFM (07/12): khởi tạo từ một checkpoint Stage 2 đã train, mở khóa CFM với LR nhỏ
+    # để CFM quen với c DO BRIDGE TẠO (trơn hơn c* thật). Mặc định lấy từ training.init_stage2 / training.cfm_lr.
+    parser.add_argument("--init-stage2", type=str, default=None,
+                        help="Khởi tạo TOÀN BỘ (Bridge + CFM) từ checkpoint Stage 2 này rồi train tiếp (không phải resume)")
+    parser.add_argument("--cfm-lr", type=float, default=None,
+                        help="LR riêng cho CFM khi mở khóa CFM (ghi đè training.cfm_lr)")
     # Cách lấy mẫu CFM khi ĐO ASR-BLEU val (chọn best checkpoint) — KHÔNG ảnh hưởng loss train.
     # 07/12: nhiệt độ 1.0 -> 0.667 đưa Case 4 từ 10.95 lên 17.08 -> phải đo val đúng cách lấy mẫu sẽ dùng thật.
     parser.add_argument("--temperature", type=float, default=None,
@@ -1775,6 +1781,18 @@ def main():
         if not (args.overfit_16 or args.sanity_check or args.smoke_test):
             raise RuntimeError("Train Stage 2 cần CFM Stage 1 đã train. Chạy: bash run.sh restore cfm_en  (hoặc start cfm_en).")
 
+    # Fine-tune từ checkpoint Stage 2 có sẵn (Bridge + CFM của nó). Bỏ qua khi --resume (đã có -last) hoặc chỉ đánh giá.
+    init_s2 = args.init_stage2 or train_cfg.get("init_stage2")
+    if init_s2 and not args.resume and not args.eval_ckpt and not args.measure_floor:
+        if not os.path.exists(init_s2):
+            raise RuntimeError(f"Không thấy checkpoint Stage 2 để khởi tạo: {init_s2} "
+                               f"(VD: bash run.sh restore bridge_vien_mas_fix)")
+        print(f"⏳ Khởi tạo Bridge + CFM từ Stage 2: {init_s2} (fine-tune, epoch/optimizer bắt đầu lại)")
+        load_stage2_into(model, init_s2, device)
+        model.to(device=device, dtype=torch.float32)
+        has_teacher = has_teacher or bool(getattr(model, "has_teacher", False))
+        print("✓ Đã nạp Stage 2 để fine-tune")
+
     # Encoder phía đích (nghe audio tiếng Anh -> c*, speaker). Khác encoder nguồn thì nạp riêng.
     tgt_enc_id = getattr(model, "target_encoder_id", None) or whisper_id
     feat_tgt, enc_tgt = feat_extractor, whisper_enc
@@ -1800,7 +1818,7 @@ def main():
         print("⚠️ Không có cond_proj Stage 1 -> TẮT loss chưng cất L_cond (cond_weight = 0).")
         loss_weights = dict(loss_weights, cond_weight=0.0)
 
-    should_freeze_cfm = not args.no_freeze_cfm
+    should_freeze_cfm = not (args.no_freeze_cfm or bool(train_cfg.get("train_cfm", False)))
     if (args.overfit_16 or args.sanity_check) and not found_cfm:
         should_freeze_cfm = False
         print("💡 [Overfit Mode] Chưa có CFM pre-trained -> Mở toàn bộ trọng số (không freeze CFM) để End-to-End Bridge+CFM cùng overfit 16 câu!")
@@ -1837,9 +1855,23 @@ def main():
     num_total = sum(p.numel() for p in model.parameters())
     print(f"ℹ️ Số tham số huấn luyện (Trainable): {num_trainable:,} / {num_total:,} ({num_trainable/num_total*100:.1f}%)")
 
+    base_lr = float(train_cfg["learning_rate"])
+    cfm_lr = args.cfm_lr if args.cfm_lr is not None else train_cfg.get("cfm_lr")
+    dec_ids = {id(p) for p in model.decoder.parameters()}
+    dec_trainable = [p for p in trainable_params if id(p) in dec_ids]
+    if dec_trainable and cfm_lr is not None:
+        # CFM đã train ở Stage 1 -> LR nhỏ hơn nhiều so với Bridge để không quên cách phát âm
+        rest = [p for p in trainable_params if id(p) not in dec_ids]
+        param_groups = [{"params": rest, "lr": base_lr}, {"params": dec_trainable, "lr": float(cfm_lr)}]
+        print(f"🔓 Fine-tune CHUNG: CFM mở khóa ({sum(p.numel() for p in dec_trainable):,} tham số, LR {float(cfm_lr):g}) "
+              f"| Bridge LR {base_lr:g}")
+    else:
+        param_groups = [{"params": trainable_params, "lr": base_lr}]
+        if dec_trainable:
+            print(f"🔓 CFM mở khóa, cùng LR {base_lr:g} với Bridge (đặt training.cfm_lr để dùng LR riêng)")
     optimizer = torch.optim.AdamW(
-        trainable_params,
-        lr=float(train_cfg["learning_rate"]),
+        param_groups,
+        lr=base_lr,
         weight_decay=float(train_cfg["weight_decay"]),
         betas=(0.9, 0.98)
     )
