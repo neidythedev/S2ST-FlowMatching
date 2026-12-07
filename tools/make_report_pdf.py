@@ -201,12 +201,17 @@ story.append(table([
     ["Đọc số thành chữ trước khi vào Bridge", "Bridge đọc số kém (ít gặp lúc train); FLEURS nhiều năm, phần trăm, số tiền",
      "code xong, đang quét"],
     ["Dấu câu giữa câu → khoảng lặng", "Có chỗ ngắt nghỉ tự nhiên, nghe rõ hơn với câu dài", "ý tưởng, chưa làm"],
-    ["Adapter: encoder âm thanh Việt → embedding đầu vào NLLB",
-     "Bỏ văn bản Việt trung gian (two-pass như SeamlessM4T); sau đó fine-tune đầu–cuối adapter + S2A", "code xong, chờ GPU"],
+    ["Adapter: encoder âm thanh Việt → embedding đầu vào NLLB (bản 1: học thẳng dịch)",
+     "Bỏ văn bản Việt trung gian. Kết quả S2TT test: <b>13.21</b> so với đường chữ <b>20.01</b> (−6.8). Overfit vì chỉ ~3k câu Việt "
+     "thật có cặp dịch; lỗi ở khâu nghe từ hiếm, nhưng giữ được tên riêng mà đường chữ làm mất", "đã thử: ablation"],
+    ["Adapter bản 2: chưng cất biểu diễn",
+     "Adapter học khớp trạng thái NLLB của lời chép Việt đúng → train bằng dữ liệu ASR Việt (~500 giờ, không cần tiếng Anh); "
+     "mục tiêu ngang đường chữ rồi fine-tune đầu–cuối adapter + S2A", "đề xuất"],
 ], [56, 92, 26]))
 story.append(boxed(P(
     "<b>Câu hỏi 1:</b> Hệ sinh văn bản tiếng Anh ở bên trong (two-pass, như SeamlessM4T / UnitY) có được tính là "
-    "<b>direct S2ST</b> cho đề tài không, hay bắt buộc không qua văn bản? → quyết định có đầu tư vào adapter.<br/>"
+    "<b>direct S2ST</b> cho đề tài không, hay bắt buộc không qua văn bản? → quyết định có đầu tư vào adapter "
+    "(bản 1 thua đường chữ 6.8 BLEU; bản 2 cần thêm dữ liệu ASR Việt).<br/>"
     "<b>Câu hỏi 2:</b> Đóng góp chính nên nhấn vào <b>khối S2A nhẹ + nhanh</b> (định vị chất lượng–tốc độ–kích thước), "
     "hay vào <b>biểu diễn ngữ nghĩa / adapter</b>?", "box")))
 
