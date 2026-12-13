@@ -62,7 +62,13 @@ runs_of () {   # danh sách thư mục đã có của một tiền tố, nối b
 case "${1:-status}" in
   gen)
     N=${3:-$N_DEFAULT}
-    [ -f "$BR" ] && [ -f "$CFM" ] || echo "⚠️ Thiếu checkpoint S2A ($BR / $CFM) -> bash run.sh restore bridge_vien_mas_fix ; bash run.sh restore cfm_en"
+    G=${2:-s2a}
+    # Nhóm dùng khối sinh tiếng nói của mình -> BẮT BUỘC có checkpoint (trước đây chỉ cảnh báo -> 3 seed lỗi trong 1 phút)
+    if [[ "$G" == s2a* || "$G" == gold || "$G" == adapter || "$G" == charonly || "$G" == all ]]; then
+      for f in "$BR" "$CFM"; do
+        [ -f "$f" ] || { echo "❌ Thiếu $f -> bash run.sh restore bridge_vien_mas_fix ; bash run.sh restore cfm_en"; exit 1; }
+      done
+    fi
     gen "${2:-s2a}"
     echo "🏁 Xong nhóm ${2:-s2a}. Xem: bash tools/bench_full.sh status"
     ;;
