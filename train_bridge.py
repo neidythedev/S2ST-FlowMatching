@@ -1127,18 +1127,22 @@ class NLLBSemanticSource:
         return self.tok.batch_decode(out, skip_special_tokens=True)
 
     @torch.no_grad()
-    def states(self, vi_texts, en_texts):
-        ids, att = self._enc(vi_texts)
+    def states(self, vi_texts, en_texts, enc_embeds=None, enc_att=None):
+        """enc_embeds/enc_att (tùy chọn): đầu vào encoder NLLB là ĐẦU RA ADAPTER (âm thanh Việt) thay cho chữ Việt."""
         lab, lens = self._ids(en_texts, self.tgt_id)                             # [B, L]: <eng_Latn> ... </s> <pad>
         dec_in = torch.cat([torch.full_like(lab[:, :1], self.start_id), lab[:, :-1]], dim=1)
         dec_mask = (torch.arange(lab.shape[1], device=lab.device).view(1, -1) < lens.view(-1, 1)).long()
-        out = self.mt.model(input_ids=ids, attention_mask=att,
-                            decoder_input_ids=dec_in, decoder_attention_mask=dec_mask)
+        if enc_embeds is not None:
+            src = dict(inputs_embeds=enc_embeds.to(self.dtype), attention_mask=enc_att)
+        else:
+            ids, att = self._enc(vi_texts)
+            src = dict(input_ids=ids, attention_mask=att)
+        out = self.mt.model(**src, decoder_input_ids=dec_in, decoder_attention_mask=dec_mask)
         h = out.last_hidden_state.float() * dec_mask.unsqueeze(-1)                   # phần đệm = 0
         return h, [int(x) for x in lens.tolist()]
 
     @torch.no_grad()
-    def char_states(self, vi_texts, en_texts):
+    def char_states(self, vi_texts, en_texts, enc_embeds=None, enc_att=None):
         """Đơn vị KÝ TỰ cho MAS (mỗi ký tự ~7 frame, như Glow-TTS/Matcha-TTS; token NLLB = cả từ ~20-40 frame,
         1 vector/token không tả được âm thay đổi trong từ -> overfit MAS theo token chỉ tới L1 0.31).
         Mỗi ký tự = [trạng thái ẩn decoder NLLB của token chứa nó (sau khi đã "đọc" token đó) | id ký tự];
@@ -1146,7 +1150,7 @@ class NLLBSemanticSource:
         -> (x [B, C, d_model + 1] — kênh cuối là id ký tự (float), độ dài ký tự từng câu)."""
         from train_utils import EN_CTC_CHARS
         cidx = {c: i + 1 for i, c in enumerate(EN_CTC_CHARS)}
-        h, lens = self.states(vi_texts, en_texts)                                  # [B, L, D]
+        h, lens = self.states(vi_texts, en_texts, enc_embeds, enc_att)             # [B, L, D]
         lab, _ = self._ids(en_texts, self.tgt_id)
         special = {self.tgt_id, self.eos_id, self.pad_id}
         rows = []

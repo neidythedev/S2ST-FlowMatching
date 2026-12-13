@@ -756,6 +756,7 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
     model.eval()
     sem_src = sem_asr = sem_asr_proc = None   # chỉ dùng khi checkpoint Stage 2 là bản ngữ nghĩa (NLLB)
     sem_mt = None                             # (tok, model, flavor) khi --sem-mt vinai
+    sem_adapter = None                        # dict (feat, enc, adapter, nllb) khi --adapter-ckpt
 
     # Case 1: Bridge ngẫu nhiên + CFM ngẫu nhiên | Case 2: Bridge ngẫu nhiên + CFM Stage 1
     # Case 3: Bridge đã train + CFM ngẫu nhiên    | Case 4: Bridge đã train + CFM Stage 1 (hệ đề xuất)
@@ -774,6 +775,10 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
             asr_id = getattr(args, "sem_asr_model", None) or "vinai/PhoWhisper-small"
             print(f"⏳ Checkpoint ngữ nghĩa: nạp ASR {asr_id} + decoder dịch {sem_id}...")
             sem_src = NLLBSemanticSource(sem_id, device, dtype)
+            if args.adapter_ckpt:
+                if getattr(args, "sem_mt", "nllb") != "nllb":
+                    raise RuntimeError("--adapter-ckpt chỉ đi với --sem-mt nllb (adapter được train cho NLLB).")
+                sem_adapter = load_adapter_for_eval(args.adapter_ckpt, sem_src, sem_id, device, dtype)
             sem_asr_proc = WhisperProcessor.from_pretrained(asr_id)
             sem_asr = WhisperForConditionalGeneration.from_pretrained(asr_id).to(device=device, dtype=dtype).eval()
             if getattr(args, "sem_mt", "nllb") == "vinai":
@@ -880,24 +885,33 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
             elif sem_src is not None:
                 if spk_emb is None:   # encoder đích = PhoWhisper -> speaker từ latent nguồn đã tính
                     spk_emb = model.speaker(src_latents)
-                feats_asr = sem_asr_proc.feature_extractor(src_w.numpy(), sampling_rate=16000,
-                                                           return_tensors="pt").input_features.to(device=device, dtype=dtype)
-                try:
-                    ids_asr = sem_asr.generate(feats_asr, max_new_tokens=128, language="vi", task="transcribe")
-                except Exception:
-                    ids_asr = sem_asr.generate(feats_asr, max_new_tokens=128)
-                asr_vi_hyp = sem_asr_proc.tokenizer.batch_decode(ids_asr, skip_special_tokens=True)[0].strip()
-                asr_vi_hyp = apply_vi_itn(asr_vi_hyp)
-                if sem_mt is not None:
+                enc_emb = enc_att = None
+                if sem_adapter is not None:
+                    # Two-pass: audio Việt -> encoder -> ADAPTER -> NLLB (không có chữ Việt ở giữa)
+                    enc_emb, enc_att = adapter_embed(sem_adapter, src_w, device, dtype)
+                    asr_vi_hyp = ""
+                    mt_en_hyp = sem_adapter["nllb"].translate_embeds(enc_emb, enc_att, num_beams=4)[0]
+                else:
+                    feats_asr = sem_asr_proc.feature_extractor(src_w.numpy(), sampling_rate=16000,
+                                                               return_tensors="pt").input_features.to(device=device, dtype=dtype)
+                    try:
+                        ids_asr = sem_asr.generate(feats_asr, max_new_tokens=128, language="vi", task="transcribe")
+                    except Exception:
+                        ids_asr = sem_asr.generate(feats_asr, max_new_tokens=128)
+                    asr_vi_hyp = sem_asr_proc.tokenizer.batch_decode(ids_asr, skip_special_tokens=True)[0].strip()
+                    asr_vi_hyp = apply_vi_itn(asr_vi_hyp)
+                if sem_adapter is not None:
+                    pass
+                elif sem_mt is not None:
                     mt_en_hyp = translate_text_vi2en(sem_mt[0], sem_mt[1], sem_mt[2], asr_vi_hyp or ".", device)
                 else:
                     mt_en_hyp = sem_src.translate([asr_vi_hyp or "."])[0]
                 # Bản sao đưa vào Bridge (có thể đọc số thành chữ); mt_en_hyp giữ nguyên để tính S2TT-BLEU
                 en_units = spoken_en(mt_en_hyp) if args.spoken_norm else mt_en_hyp
                 if sem_cfg.get("unit", "token") == "char":
-                    h_sem, l_sem = sem_src.char_states([asr_vi_hyp or "."], [en_units])
+                    h_sem, l_sem = sem_src.char_states([asr_vi_hyp or "."], [en_units], enc_emb, enc_att)
                 else:
-                    h_sem, l_sem = sem_src.states([asr_vi_hyp or "."], [en_units])
+                    h_sem, l_sem = sem_src.states([asr_vi_hyp or "."], [en_units], enc_emb, enc_att)
                 gen_mel = model.inference(h_sem.to(dtype=dtype), speaker_emb=spk_emb, num_steps=args.num_steps,
                                           src_lengths=l_sem)
             else:
@@ -967,7 +981,8 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
         if ref_vi_text:
             print(f"  🇻🇳 Input Text (Vi): {ref_vi_text}")
         if sem_src is not None:
-            print(f"  📝 PhoWhisper (Vi): {asr_vi_hyp}\n  🔁 NLLB dịch (En): {mt_en_hyp}")
+            print(f"  📝 PhoWhisper (Vi): {asr_vi_hyp if sem_adapter is None else '(adapter — không chép lời)'}\n"
+                  f"  🔁 NLLB dịch (En): {mt_en_hyp}")
         if asr_transcribed_en:
             print(f"  🎙️ Synthesized ASR (En): {asr_transcribed_en}")
         print(f"  🎯 Reference (En) : {ref_en_text}")
@@ -999,7 +1014,8 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
         # BLEU của chính bản dịch NLLB (cận trên của ASR-BLEU): tách lỗi DỊCH khỏi lỗi SINH ÂM THANH
         summary["semantic_s2tt_bleu"] = compute_corpus_bleu([r["semantic_mt_en"] for r in results], bleu_refs)
         summary["corpus_s2tt_bleu"] = summary["semantic_s2tt_bleu"]   # để bảng tổng hợp không in nan
-        summary["semantic_asr_model"] = getattr(args, "sem_asr_model", "vinai/PhoWhisper-small")
+        summary["semantic_asr_model"] = (f"adapter:{args.adapter_ckpt}" if args.adapter_ckpt
+                                          else getattr(args, "sem_asr_model", "vinai/PhoWhisper-small"))
         summary["semantic_mt"] = getattr(args, "sem_mt", "nllb")
         summary["sample_temperature"] = args.temperature
         summary["length_scale"] = args.length_scale
@@ -2238,6 +2254,41 @@ def generate_audio_gallery_html(output_dir):
 # HÀM CHẠY CHÍNH (MAIN ENTRY POINT)
 # ==============================================================================
 
+
+def load_adapter_for_eval(ckpt, sem_src, sem_id, device, dtype):
+    """Nạp adapter (train_adapter.py) dùng CHUNG mô hình NLLB với sem_src (không nạp NLLB lần 2)."""
+    from transformers import WhisperFeatureExtractor, WhisperModel
+    from train_adapter import SpeechToNLLBAdapter, FrozenNLLB
+    sd = torch.load(ckpt, map_location=device, weights_only=False)
+    mc = (sd.get("config") or {}).get("model", {})
+    if mc.get("nllb_model", sem_id) != sem_id:
+        print(f"⚠️ Adapter train cho {mc.get('nllb_model')} nhưng Bridge dùng {sem_id} — kết quả có thể sai lệch!")
+    nllb = FrozenNLLB.__new__(FrozenNLLB)
+    nllb.device, nllb.dtype, nllb.tok, nllb.mt = device, dtype, sem_src.tok, sem_src.mt
+    nllb.d, nllb.src_id, nllb.tgt_id = sem_src.dim, sem_src.src_id, sem_src.tgt_id
+    nllb.eos_id, nllb.pad_id = sem_src.eos_id, sem_src.pad_id
+    wid = mc.get("whisper_model", "vinai/PhoWhisper-small")
+    feat = WhisperFeatureExtractor.from_pretrained(wid)
+    enc = WhisperModel.from_pretrained(wid).encoder.eval().to(device=device, dtype=dtype)
+    ad = SpeechToNLLBAdapter(in_dim=int(enc.config.d_model), d_model=nllb.d, n_layers=int(mc.get("layers", 4)),
+                             n_heads=int(mc.get("heads", 16)), dropout=0.0).to(device)
+    ad.load_state_dict(sd["adapter"])
+    ad.eval()
+    print(f"🧩 Adapter {ckpt} (bước {sd.get('step')}, val {sd.get('best')}) | encoder {wid} -> NLLB {sem_id}: "
+          f"KHÔNG chép lời tiếng Việt")
+    return {"feat": feat, "enc": enc, "adapter": ad, "nllb": nllb}
+
+
+@torch.no_grad()
+def adapter_embed(sa, wave_16k, device, dtype):
+    """audio Việt 16 kHz -> (inputs_embeds, attention_mask) cho encoder NLLB, giống hệt lúc train adapter."""
+    f = sa["feat"](wave_16k.float().numpy(), sampling_rate=16000, return_tensors="pt").input_features.to(device=device, dtype=dtype)
+    h = sa["enc"](f).last_hidden_state
+    n = max(4, min(1500, (int(wave_16k.shape[-1]) + 319) // 320))
+    with torch.autocast(device_type=device.type, dtype=dtype, enabled=device.type == "cuda"):
+        x, lens = sa["adapter"](h[:, :n].float(), [n])
+        return sa["nllb"].build_inputs(x.to(dtype), lens)
+
 def main():
     parser = argparse.ArgumentParser(description="Pipeline Benchmark S2ST Vi -> En")
     parser.add_argument("--case", type=str, default="sota",
@@ -2289,6 +2340,9 @@ def main():
     # chạy ép (teacher-forced) trên CÂU ANH -> câu Anh có thể đến từ ASR/MT khác; NLLB vẫn dùng để lấy trạng thái ẩn.
     parser.add_argument("--sem-asr-model", type=str, default="vinai/PhoWhisper-small",
                         help="Case 4: ASR Việt chép lời (VD vinai/PhoWhisper-large). Mặc định PhoWhisper-small.")
+    parser.add_argument("--adapter-ckpt", type=str, default=None,
+                        help="Case 4: dùng ADAPTER (train_adapter.py) thay ASR Việt: audio Việt -> PhoWhisper encoder -> adapter "
+                             "-> NLLB (dịch + trạng thái ẩn cho Bridge). Không còn chữ Việt ở giữa (two-pass).")
     parser.add_argument("--sem-mt", type=str, default="nllb", choices=["nllb", "vinai"],
                         help="Case 4: ai DỊCH ra câu Anh. 'nllb' (mặc định, như lúc train) | 'vinai' (VinAI-Translate dịch, "
                              "NLLB chỉ chạy ép trên câu Anh đó để lấy trạng thái ẩn cho Bridge).")
