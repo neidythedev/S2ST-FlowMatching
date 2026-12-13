@@ -98,6 +98,8 @@ story += B([
 # ================================================================ 2
 story.append(PageBreak())
 story.append(P("2. Stage 2 — Bridge biến câu Anh thành c (5 loss)", "h1"))
+story.append(P("Bridge (Stage 2) + CFM (Stage 1) gộp lại là <b>khối sinh tiếng nói kiểu TTS</b> của hệ (cách gọi trong báo cáo): "
+               "Bridge biến văn bản + ngữ nghĩa NLLB thành biểu diễn tiếng nói c, CFM biến c thành Mel.", "p"))
 story.append(P("2.0 Bridge tính gì (để biết các loss so cái gì)", "h2"))
 story.append(code(
     "Câu Anh \"hi\"  →  đơn vị ký tự:   [LẶNG, h, i, LẶNG]                N = 4\n"
