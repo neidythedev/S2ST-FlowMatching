@@ -70,6 +70,8 @@ case "$ACTION" in
             # Adapter âm thanh Việt -> embedding NLLB (bước 1 hướng two-pass), VD: adapter_nllb
             SCRIPT="train_adapter.py"
             CONFIG="configs/adapter_nllb.yaml"
+            # Tên có "kd" -> bản 2 chưng cất trên dữ liệu ASR Việt, VD: adapter_nllb_kd
+            if [[ "$EXP_NAME" == *"kd"* ]]; then CONFIG="configs/adapter_nllb_kd.yaml"; fi
         elif [[ "$EXP_NAME" == *"cfm"* ]]; then
             SCRIPT="train_cfm.py"
             if [ -f "configs/stage1_cfm_en.yaml" ]; then

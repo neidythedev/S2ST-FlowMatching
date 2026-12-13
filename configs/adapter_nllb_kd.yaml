@@ -1,0 +1,43 @@
+# ==============================================================================
+# ADAPTER BẢN 2 — CHƯNG CẤT (13/12): audio Việt -> embedding NLLB, học từ DỮ LIỆU ASR VIỆT (chỉ cần lời chép Việt)
+# Bản 1 (adapter_nllb.yaml): S2TT test 13.21 vs đường chữ 20.01 — overfit vì chỉ ~3k câu Việt thật có cặp dịch.
+# Lệnh: bash run.sh start adapter_nllb_kd --fresh      (tên có "adapter" + "kd" -> train_adapter.py + config này)
+# Mốc (50 câu FLEURS test): PhoWhisper-small chép lời -> NLLB = 20.01 | adapter bản 1 = 13.21
+# ==============================================================================
+model:
+  whisper_model: "vinai/PhoWhisper-small"
+  nllb_model: "facebook/nllb-200-distilled-600M"
+  layers: 4
+  heads: 16
+  dropout: 0.1
+
+data:
+  max_audio_sec: 30.0
+  asr_weight: 0.7       # 70% mẫu từ ASR Việt giọng thật (câu Anh đích = NLLB dịch lời chép)
+  asr_sources:          # stream từ Hugging Face, cột audio + transcription
+    - "doof-ferb/vlsp2020_vinai_100h"   # ~100 giờ, 56k câu
+    - "doof-ferb/fpt_fosd"              # ~30 giờ, 26k câu
+  cv27_weight: 0.0      # bỏ audio tổng hợp
+  # còn lại 30%: FLEURS train (đúng miền đánh giá)
+
+training:
+  init_from: "checkpoints/adapter_nllb-best.pth"   # khởi tạo từ bản 1 (không có thì ngẫu nhiên)
+  target: "mt"
+  kd_weight: 1.0        # KL top-k: NLLB đọc chữ Việt đúng (thầy) -> NLLB đọc adapter (trò)
+  kd_topk: 64
+  ctc_weight: 0.5
+  ctc_scale: 10.0
+  time_masks: 2         # che 2 đoạn thời gian (mỗi đoạn <= 10%) trên đặc trưng encoder
+  time_mask_frac: 0.1
+  batch_size: 8
+  grad_accum: 2
+  learning_rate: 2.0e-4
+  weight_decay: 0.01
+  warmup_steps: 500
+  steps: 20000
+  max_grad_norm: 1.0
+  log_every: 20
+  eval_every: 1000
+  val_n: 64
+  sync_drive: true
+  seed: 0
