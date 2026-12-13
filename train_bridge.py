@@ -608,7 +608,8 @@ class MASBridge(nn.Module):
     is_mas = True
 
     def __init__(self, in_dim=1024, hidden_dim=512, num_layers=4, n_heads=8, refine_blocks=4, dropout=0.1,
-                 prior_sigma=0.15, prior_weight=1.0, char_vocab=0, align_on="mel", n_mels=100, dp_spk_dim=0):
+                 prior_sigma=0.15, prior_weight=1.0, char_vocab=0, align_on="mel", n_mels=100, dp_spk_dim=0,
+                 char_only=False):
         """char_vocab > 0: đầu vào là đơn vị KÝ TỰ — kênh cuối của x là id ký tự (embedding riêng),
         các kênh còn lại là trạng thái NLLB của token chứa ký tự đó (in_dim đã gồm cả kênh id)."""
         super().__init__()
@@ -630,6 +631,11 @@ class MASBridge(nn.Module):
         self.in_dim = int(in_dim)
         self.src_proj = nn.Linear(in_dim - 1 if self.char_vocab > 0 else in_dim, hidden_dim)
         self.char_emb = nn.Embedding(self.char_vocab, hidden_dim) if self.char_vocab > 0 else None
+        # ABLATION (13/12): char_only = Bridge CHỈ thấy id ký tự, BỎ trạng thái NLLB (src_proj vẫn tạo để checkpoint cùng
+        # cấu trúc nhưng không dùng) -> trả lời "trạng thái MT có giá trị hơn một TTS nhận chữ không" (như ablation UnitY).
+        self.char_only = bool(char_only)
+        if self.char_only and self.char_emb is None:
+            raise ValueError("char_only cần đơn vị ký tự (semantic.unit: char).")
         layer = nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=n_heads, dim_feedforward=hidden_dim * 4,
                                            dropout=dropout, batch_first=True, activation="gelu", norm_first=True)
         self.encoder = nn.TransformerEncoder(layer, num_layers=num_layers, norm=nn.LayerNorm(hidden_dim),
@@ -709,7 +715,10 @@ class MASBridge(nn.Module):
         keep = (torch.arange(N, device=dev).view(1, -1) < torch.tensor(n_lens, device=dev).view(-1, 1))
         if self.char_emb is not None:
             cid = x[..., -1].round().long().clamp(0, self.char_vocab - 1)
-            h = self.src_proj(x[..., :-1]) + self.char_emb(cid).to(x.dtype)
+            if self.char_only:
+                h = self.char_emb(cid).to(x.dtype)
+            else:
+                h = self.src_proj(x[..., :-1]) + self.char_emb(cid).to(x.dtype)
         else:
             h = self.src_proj(x)
         h = h + self._pos(N, self.hidden_dim, dev).to(x.dtype).unsqueeze(0)
@@ -820,7 +829,7 @@ class ViEnS2STSystem(nn.Module):
     def __init__(self, encoder_dim=768, bridge_dim=512, bridge_layers=6, n_mels=100, spk_dim=192,
                  bridge_query_mode="interp", bridge_norm="prenorm_skip", bridge_ctc_vocab=0,
                  bridge_in_dim=None, dur_range=(0.8, 2.2), bridge_type="cross", bridge_char_vocab=0,
-                 mas_align_on="cond", dp_spk_dim=0):
+                 mas_align_on="cond", dp_spk_dim=0, bridge_char_only=False):
         """bridge_in_dim: số chiều đầu vào Bridge (None = encoder_dim). Chế độ ngữ nghĩa: = d_model của decoder dịch
         (NLLB-600M: 1024). spk_encoder / teacher_cond_proj vẫn dùng encoder_dim (đặc trưng PhoWhisper)."""
         super().__init__()
@@ -828,7 +837,7 @@ class ViEnS2STSystem(nn.Module):
         if bridge_type == "mas":
             self.bridge = MASBridge(in_dim=bridge_in_dim or encoder_dim, hidden_dim=bridge_dim,
                                     char_vocab=bridge_char_vocab, align_on=mas_align_on, n_mels=n_mels,
-                                    dp_spk_dim=dp_spk_dim)
+                                    dp_spk_dim=dp_spk_dim, char_only=bridge_char_only)
         else:
             self.bridge = CrossAttentionBridge(in_dim=bridge_in_dim or encoder_dim, hidden_dim=bridge_dim,
                                                num_layers=bridge_layers, query_mode=bridge_query_mode,
@@ -1210,7 +1219,8 @@ def load_stage2_into(model, ckpt_path, device):
         model.bridge = MASBridge(in_dim=bi, hidden_dim=ref_b.hidden_dim,
                                  char_vocab=cvm,
                                  align_on=meta.get("mas_align_on", "cond"),
-                                 dp_spk_dim=int(meta.get("dp_spk_dim", 0))).to(device=ref.device, dtype=ref.dtype)
+                                 dp_spk_dim=int(meta.get("dp_spk_dim", 0)),
+                                 char_only=bool(meta.get("bridge_char_only", False))).to(device=ref.device, dtype=ref.dtype)
     elif (qm != model.bridge.query_mode or nm != model.bridge.norm_mode or cv != model.bridge.ctc_vocab
             or bi != model.bridge.src_proj.in_features or dr != model.bridge.dur_range
             or getattr(model.bridge, "is_mas", False)):
@@ -1731,6 +1741,9 @@ def main():
         raise RuntimeError("semantic.unit 'char' chỉ dùng với bridge_type 'mas'.")
     if bridge_type == "mas" and sem_src is None:
         raise RuntimeError("bridge_type 'mas' cần nguồn ngữ nghĩa (model.semantic.source = nllb).")
+    bridge_char_only = bool(sem_cfg.get("char_only", False)) if bridge_type == "mas" else False
+    if bridge_char_only:
+        print("🧪 ABLATION char_only: Bridge chỉ nhận id KÝ TỰ, bỏ trạng thái NLLB (NLLB vẫn chạy để tách ký tự / dịch)")
 
     def semantic_feats(vi_texts, en_texts, mode):
         """mode 'ref': câu Anh tham chiếu (cận trên: dịch hoàn hảo) | 'mt': NLLB tự dịch câu Việt (thực tế hơn)."""
@@ -1763,6 +1776,7 @@ def main():
         bridge_char_vocab=bridge_char_vocab,
         mas_align_on=mas_align_on,
         dp_spk_dim=dp_spk_dim,
+        bridge_char_only=bridge_char_only,
     ).to(device=device)                                  # trọng số fp32
     model.amp_dtype = dtype if dtype == torch.bfloat16 else None
     print(f"⚙️ Mixed precision: trọng số fp32 | tính toán {'bf16 (autocast)' if model.amp_dtype else 'fp32'}")
@@ -2435,6 +2449,7 @@ def main():
                             "bridge_in_dim": model.bridge.src_proj.in_features, "dur_range": list(dur_range),
                             "bridge_type": bridge_type, "bridge_char_vocab": bridge_char_vocab,
                             "mas_align_on": mas_align_on, "dp_spk_dim": dp_spk_dim, "alignment": align_src,
+                            "bridge_char_only": bridge_char_only,
                             "semantic": sem_cfg if sem_src is not None else None,
                             "decoder_config": model.decoder.config,
                             "loss_weights": loss_weights, "version": 2},

@@ -94,6 +94,8 @@ case "$ACTION" in
             if [[ "$EXP_NAME" == *"cv27"* ]]; then CONFIG="configs/stage2_bridge_sem_cv27.yaml"; fi
             # Tên có "_ft" -> fine-tune CHUNG Bridge + CFM từ bridge_vien_mas_fix (VD bridge_vien_mas_fix_ft)
             if [[ "$EXP_NAME" == *"_ft"* ]]; then CONFIG="configs/stage2_bridge_sem_ft.yaml"; fi
+            # Tên có "charonly" -> ABLATION: Bridge chỉ nhận ký tự, bỏ trạng thái NLLB (VD bridge_vien_mas_charonly)
+            if [[ "$EXP_NAME" == *"charonly"* ]]; then CONFIG="configs/stage2_bridge_sem_charonly.yaml"; fi
         fi
 
         echo "🚀 Đang khởi chạy '$EXP_NAME' (Script: $SCRIPT, Config: $CONFIG)..."

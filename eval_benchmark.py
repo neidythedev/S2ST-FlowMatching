@@ -911,6 +911,9 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
                     mt_en_hyp = translate_text_vi2en(sem_mt[0], sem_mt[1], sem_mt[2], asr_vi_hyp or ".", device)
                 else:
                     mt_en_hyp = sem_src.translate([asr_vi_hyp or "."])[0]
+                if args.gold_text:
+                    # Điểm "chữ vàng" của ma trận front-end: dịch hoàn hảo (câu tham chiếu) -> trần của khâu tiếng nói
+                    mt_en_hyp = ref_en_text
                 # Bản sao đưa vào Bridge (có thể đọc số thành chữ); mt_en_hyp giữ nguyên để tính S2TT-BLEU
                 en_units = spoken_en(mt_en_hyp) if args.spoken_norm else mt_en_hyp
                 if sem_cfg.get("unit", "token") == "char":
@@ -1024,6 +1027,7 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
         summary["semantic_mt"] = getattr(args, "sem_mt", "nllb")
         summary["sample_temperature"] = args.temperature
         summary["seed"] = int(args.seed)
+        summary["gold_text"] = bool(args.gold_text)
         summary["length_scale"] = args.length_scale
         summary["spoken_norm"] = bool(args.spoken_norm)
         print(f"\nℹ️ Bản ngữ nghĩa: S2TT-BLEU của lượt dịch ({summary['semantic_asr_model']} + {summary['semantic_mt']}) = {summary['semantic_s2tt_bleu']} "
@@ -2319,6 +2323,8 @@ def main():
                         help="Đường dẫn checkpoint của Bridge")
     parser.add_argument("--cfm-ckpt", type=str, default="checkpoints/cfm_en-best.pth",
                         help="Đường dẫn checkpoint của CFM")
+    parser.add_argument("--gold-text", action="store_true",
+                        help="Case 4: đưa câu Anh THAM CHIẾU vào S2A (dịch hoàn hảo) -> trần khâu tiếng nói, điểm 'chữ vàng'")
     parser.add_argument("--seed", type=int, default=0,
                         help="Case 4/8: seed nhiễu lấy mẫu CFM (chạy 3 seed khác nhau để lấy trung bình ± độ lệch)")
     parser.add_argument("--num-samples", type=int, default=10,

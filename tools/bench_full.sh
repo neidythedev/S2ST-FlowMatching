@@ -7,7 +7,8 @@
 #     UTMOS, trần audio Anh thật (tools/rescore_s2st.py)
 # Mỗi bước ghi vào outputs/full/<tên>; đã có metrics.json thì BỎ QUA (chạy lại an toàn sau khi bị ngắt).
 #
-# Dùng:  bash tools/bench_full.sh gen <nhóm> [N]   nhóm: s2a | s2a_strong | xtts | f5 | cascade_strong | seamless | adapter | all
+# Dùng:  bash tools/bench_full.sh gen <nhóm> [N]   nhóm: s2a | s2a_strong | xtts | f5 | cascade_strong | seamless | adapter
+#                                                  | gold (câu tham chiếu vào S2A) | charonly (ablation, cần train trước) | all
 #        bash tools/bench_full.sh score [N]        chấm lại tất cả những gì đã sinh -> outputs/full/rescore.md
 #        bash tools/bench_full.sh status           xem cái nào đã xong
 # Chỉ MỘT tài khoản GPU: chạy TỪNG nhóm một, ngồi theo dõi; không chạy song song.
@@ -19,6 +20,7 @@ OUT=outputs/full
 BR=checkpoints/bridge_vien_mas_fix-best.pth
 CFM=checkpoints/cfm_en-best.pth
 AD=checkpoints/adapter_nllb_kd-best.pth
+BR_CO=checkpoints/bridge_vien_mas_charonly-best.pth
 S2A_ARGS="--bridge-ckpt $BR --cfm-ckpt $CFM --temperature 0.667 --spoken-norm"
 mkdir -p "$OUT" logs
 
@@ -44,6 +46,10 @@ gen () {
     seamless)       run_one seamless 5 both auto ;;
     adapter)        [ -f "$AD" ] || { echo "❌ Thiếu $AD"; return 1; }
                     for s in 0 1 2; do run_one "s2a_adapter_s$s" 4 both auto $S2A_ARGS --seed $s --adapter-ckpt "$AD"; done ;;
+    gold)           run_one s2a_gold 4 both auto $S2A_ARGS --seed 0 --gold-text ;;
+    charonly)       [ -f "$BR_CO" ] || { echo "❌ Thiếu $BR_CO (train: bash run.sh start bridge_vien_mas_charonly --fresh)"; return 1; }
+                    for s in 0 1 2; do run_one "charonly_weak_s$s" 4 both auto --bridge-ckpt "$BR_CO" --cfm-ckpt $CFM \
+                      --temperature 0.667 --spoken-norm --seed $s; done ;;
     all)            for x in s2a xtts f5 seamless s2a_strong cascade_strong adapter; do gen $x; done ;;
     *) echo "Nhóm không hợp lệ: $g"; exit 1 ;;
   esac
@@ -71,6 +77,8 @@ case "${1:-status}" in
     add "SeamlessM4T-v2" seamless
     add "Cascade mạnh XTTS" xtts_strong
     add "S2A đề xuất (khối dịch mạnh)" s2a_strong_s
+    add "ABLATION: S2A chỉ ký tự (khối dịch nhẹ)" charonly_weak_s
+    add "S2A + chữ vàng (trần khâu tiếng nói)" s2a_gold
     [ ${#ARGS[@]} -gt 0 ] || { echo "❌ Chưa có kết quả nào trong $OUT"; exit 1; }
     pip install sacrebleu soundfile -q 2>/dev/null || true
     python -u tools/rescore_s2st.py "${ARGS[@]}" --baseline "$BASE" --utmos --gt --out "$OUT/rescore" \
