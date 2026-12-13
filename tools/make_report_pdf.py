@@ -257,8 +257,9 @@ story.append(table([
     ["Tốc độ nói (length_scale 1.1 / 1.2)", "15.9–16.6, không hơn mốc", "đã thử, không giúp"],
     ["Đọc số thành chữ", "+0.3 đến +0.7, trong mức dao động; vô hại → bật cho bản cuối", "đã thử, giúp nhẹ"],
     ["Adapter bản 1 (học thẳng dịch, ~3k câu)", "S2TT test 13.21 so với đường chữ 20.01 → overfit", "ablation"],
-    ["Adapter bản 2 (chưng cất từ đường chữ, 130 giờ ASR Việt)", "val S2TT <b>19.10</b> ở bước 3000 (đường chữ ~20); đang chờ số test",
-     "đang train"],
+    ["Adapter bản 2 (chưng cất từ đường chữ, 130 giờ ASR Việt)", "S2TT test <b>16.85</b> [11.7–21.5] so với đường chữ 20.01 (−3.2; bản 1 −6.8). Ngang mức tài liệu: "
+     "BLSP-KD với ~3k giờ vẫn kém cascade 1.6–2.8; mình chỉ 130 giờ. Giữ được tên riêng (Springboks) mà đường chữ làm mất",
+     "xong: nhánh phụ"],
 ], [52, 92, 30]))
 story.append(P("Thí nghiệm tiếp theo, xếp theo sức nặng bằng chứng", "h2"))
 story.append(table([
@@ -276,7 +277,7 @@ story.append(table([
 story.append(P("Mục 1–3 là phần tối thiểu để chốt luận văn; mục 4–5 là cải thiện nếu còn thời gian.", "small"))
 story.append(boxed(P(
     "<b>Câu hỏi 1:</b> Hệ hai lượt (sinh văn bản Anh bên trong, như SeamlessM4T/UnitY) có được chấp nhận cho đề tài không, "
-    "hay bắt buộc không qua văn bản? Nếu bắt buộc → đi đường adapter bản 2 (val 19.10, gần ngang đường chữ).<br/>"
+    "hay bắt buộc không qua văn bản? Nếu bắt buộc → dùng adapter bản 2 (test 16.85, kém đường chữ 3.2 BLEU; cần thêm dữ liệu ASR Việt để thu hẹp).<br/>"
     "<b>Câu hỏi 2:</b> Đóng góp chính nhấn vào <b>khối sinh tiếng nói nhẹ, gắn được nhiều front-end</b> (cần ablation #2 và ma trận #3), "
     "hay vào <b>adapter</b> (bối cảnh Việt → Anh mới, phương pháp không mới)?<br/>"
     "<b>Câu hỏi 3:</b> Đánh giá chủ quan (MOS nhỏ 10–15 người nghe) có cần cho luận văn không, hay UTMOS là đủ?", "box")))
