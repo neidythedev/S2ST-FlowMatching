@@ -814,6 +814,11 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
     model.eval()
 
     model.sample_temperature, model.sway_coef, model.cfg_strength = args.temperature, args.sway, args.cfg
+    # Seed cho nhiễu lấy mẫu CFM: chạy lại cùng cấu hình với seed khác nhau -> trung bình ± độ lệch
+    torch.manual_seed(int(args.seed))
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(int(args.seed))
+    print(f"🎲 Seed lấy mẫu: {args.seed}")
     if (args.temperature, args.sway, args.cfg) != (1.0, 0.0, 0.0):
         print(f"🎛️ Lấy mẫu CFM: nhiệt độ {args.temperature} | sway {args.sway} | CFG {args.cfg} | {args.num_steps} bước")
     if hasattr(model.bridge, "length_scale"):
@@ -1018,6 +1023,7 @@ def evaluate_case(case_num, args, device, dtype, vocos, mel_fb, data_pipeline, f
                                           else getattr(args, "sem_asr_model", "vinai/PhoWhisper-small"))
         summary["semantic_mt"] = getattr(args, "sem_mt", "nllb")
         summary["sample_temperature"] = args.temperature
+        summary["seed"] = int(args.seed)
         summary["length_scale"] = args.length_scale
         summary["spoken_norm"] = bool(args.spoken_norm)
         print(f"\nℹ️ Bản ngữ nghĩa: S2TT-BLEU của lượt dịch ({summary['semantic_asr_model']} + {summary['semantic_mt']}) = {summary['semantic_s2tt_bleu']} "
@@ -2313,6 +2319,8 @@ def main():
                         help="Đường dẫn checkpoint của Bridge")
     parser.add_argument("--cfm-ckpt", type=str, default="checkpoints/cfm_en-best.pth",
                         help="Đường dẫn checkpoint của CFM")
+    parser.add_argument("--seed", type=int, default=0,
+                        help="Case 4/8: seed nhiễu lấy mẫu CFM (chạy 3 seed khác nhau để lấy trung bình ± độ lệch)")
     parser.add_argument("--num-samples", type=int, default=10,
                         help="Số lượng mẫu test để đánh giá")
     parser.add_argument("--output-dir", type=str, default="outputs/benchmark",
