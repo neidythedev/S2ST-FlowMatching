@@ -29,18 +29,19 @@ story = [P("Báo cáo tiến độ: S2ST Việt → Anh", "title"),
 story.append(P("1. Tóm tắt", "h1"))
 story.append(boxed(P(
     "<b>Hệ đề xuất:</b> dịch nói Việt → Anh, giữ giọng người nói. Phần nhận dạng và dịch dùng mô hình pretrain đóng băng; "
-    "phần <b>tự thiết kế và tự train</b> là khối sinh tiếng nói <b>S2A (Semantic-to-Acoustic)</b> ~41M tham số: "
+    "phần <b>tự thiết kế và tự train</b> là một <b>khối sinh tiếng nói kiểu TTS</b> ~41M tham số: "
     "Bridge biến biểu diễn ngữ nghĩa câu Anh thành điều kiện âm học theo thời gian, CFM (flow matching) sinh phổ Mel.<br/><br/>"
     "<b>Kết quả:</b> với khối dịch mạnh, hệ đạt <b>ASR-BLEU 22.41</b> (Seamless 25.28, cascade mạnh nhất 26.77), "
     "<b>nhanh nhất</b> (RTF 0.10 so với 0.13–0.22, tức nhanh ~1.3–2 lần), khối sinh tiếng nói nhỏ hơn XTTS ~8 lần. "
-    "Đổi khối dịch <b>không cần train lại</b> S2A.<br/><br/>"
+    "Đổi khối dịch <b>không cần train lại</b> khối sinh tiếng nói.<br/><br/>"
     "<b>Định vị sau tổng quan tài liệu:</b> hệ thuộc họ <b>S2ST hai lượt (two-pass / composite)</b> như UnitY, SeamlessM4T, ComSpeech — "
     "không gọi là “direct”. Giữ giọng và flow matching trong S2ST <b>đã có người làm</b> (StyleS2ST, Dub-S2ST) nên không nhận là mới; "
     "điểm còn trống là <b>khối sinh nhỏ gắn được vào nhiều front-end dịch mà không train lại, có số đo</b>, cho cặp Việt → Anh.", "box"), GOOD))
 story.append(P("Ba ý chính khi trình bày (1 phút)", "h2"))
 story += B([
-    "<b>Mình làm gì:</b> khối sinh tiếng nói S2A ~41M tham số, đọc trực tiếp “nghĩa” từ mô hình dịch và nói ra tiếng Anh bằng giọng người nói Việt.",
-    "<b>Tốt tới đâu:</b> cùng khối dịch, S2A + Vocos (~54M) đạt 17.08 so với XTTS (~467M) 19.69 và F5-TTS (~336M) 18.41 — "
+    "<b>Mình làm gì:</b> khối sinh tiếng nói kiểu TTS ~41M tham số, nhận câu Anh kèm trạng thái ngữ nghĩa của mô hình dịch và nói ra "
+    "tiếng Anh bằng giọng người nói Việt.",
+    "<b>Tốt tới đâu:</b> cùng khối dịch, khối sinh tiếng nói + Vocos (~54M) đạt 17.08 so với XTTS (~467M) 19.69 và F5-TTS (~336M) 18.41 — "
     "nhỏ hơn 6–9 lần, nhanh nhất, chỉ kém 1.3–2.6 BLEU.",
     "<b>Còn yếu ở đâu:</b> khâu tiếng nói làm mất ~5 BLEU khi khối dịch mạnh (XTTS mất ~1) và giọng giống nguồn kém hơn (SECS 0.68 so với 0.85). "
     "Đã thử các núm chỉ-suy-luận (tốc độ nói, đọc số thành chữ): chỉ giúp trong mức dao động. Thí nghiệm oracle cho thấy CFM đủ sức "
@@ -59,7 +60,7 @@ story.append(code(
     "   │          [Mã hóa ngữ nghĩa]  NLLB decoder chạy ép trên câu Anh ──► vector 1024 chiều / token\n"
     "   │                                              │  tách theo KÝ TỰ (+ đơn vị lặng đầu/cuối)\n"
     "   │                                              ▼\n"
-    "   │     ┌──────────── S2A (tự train, ~41M) ──────────────────────────────────────────┐\n"
+    "   │     ┌──────── KHỐI SINH TIẾNG NÓI (tự train, ~41M) ──────────────────────────────┐\n"
     "   │     │ BRIDGE: Transformer trên ký tự → μ → đoán thời lượng mỗi ký tự (theo giọng) │\n"
     "   │     │         → kéo dài theo frame → làm mượt → điều kiện c [512 × T]              │\n"
     "   │     │ CFM:    nhiễu (σ = 0.667) ──ODE 32 bước──► phổ Mel 100 kênh                  │\n"
@@ -76,6 +77,14 @@ story.append(table([
     ["Căn chỉnh (chỉ lúc train)", "wav2vec2-base-960h", "95M", "đóng băng", "Thời lượng thật từng ký tự trong audio Anh → nhãn cho Bridge"],
     ["Vocoder", "Vocos", "13M", "đóng băng", "Mel → sóng âm"],
 ], [27, 45, 18, 22, 62], shade=[(4, GOOD), (5, GOOD)]))
+story.append(boxed(P(
+    "<b>Gọi tên khối tự train thế nào cho đúng.</b> Bridge + CFM đóng vai trò <b>TTS</b> trong một hệ hai lượt: "
+    "ASR → dịch → <i>khối sinh tiếng nói</i>. Khác TTS thông thường ở hai điểm: (1) đầu vào ngoài ký tự còn có trạng thái ẩn "
+    "của mô hình dịch NLLB (mượn bộ mã hóa văn bản đóng băng thay vì tự train trên hàng nghìn giờ); (2) giữ giọng người nói "
+    "nguồn. Theo cách chia của SPEAR-TTS (2023), Bridge tương ứng khâu <i>văn bản → biểu diễn ngữ nghĩa của tiếng nói</i> (T2S), "
+    "CFM tương ứng khâu <i>ngữ nghĩa → âm học</i> (S2A). Trong các bảng dưới, “khối sinh tiếng nói” = Bridge + CFM. "
+    "Việc trạng thái NLLB có thật sự giúp hơn một TTS chỉ nhận chữ hay không sẽ do ablation (mục 6, thí nghiệm #2) trả lời.",
+    "box"), SOFT))
 
 # ---------------------------------------------------------------- 3
 story.append(PageBreak())
@@ -176,13 +185,13 @@ story.append(table([
     ["Khối tạo tiếng nói", "Tham số", "ASR-BLEU", "Giữ lại", "SECS", "RTF cả hệ"],
     ["XTTS-v2 (tự hồi quy)", "~467M", "19.69", "~100%", "0.86", "0.21"],
     ["F5-TTS (flow matching)", "~336M", "18.41", "93%", "0.88", "0.26"],
-    ["<b>S2A đề xuất + Vocos</b>", "<b>~54M</b>", "<b>17.08</b>", "87%", "0.67", "<b>0.066</b>"],
+    ["<b>Khối sinh tiếng nói đề xuất + Vocos</b>", "<b>~54M</b>", "<b>17.08</b>", "87%", "0.67", "<b>0.066</b>"],
 ], [48, 22, 22, 22, 20, 26], shade=[(3, GOOD)]))
 story.append(P("Lưu ý khi trình bày: “nhẹ” là nói về <b>khối tạo tiếng nói</b>. Cả hệ vẫn kéo theo ASR + mô hình dịch (và NLLB làm bộ mã hóa "
                "ngữ nghĩa), nên tổng tham số không nhỏ hơn cascade; lợi thế cả hệ là <b>tốc độ</b>.", "small"))
 story += B([
     "<b>Cùng câu dịch</b> với cascade mạnh (S2TT 27.61): hệ kém 4.4 BLEU, nhanh hơn ~2 lần. Tỉ lệ giữ lại giảm từ 87% (khối dịch nhẹ) "
-    "xuống 81% (khối dịch mạnh), trong khi XTTS giữ ~97% → S2A có một “trần độ rõ” riêng; oracle (CFM nhận điều kiện thật đạt 79.1) "
+    "xuống 81% (khối dịch mạnh), trong khi XTTS giữ ~97% → khối sinh tiếng nói có một “trần độ rõ” riêng; oracle (CFM nhận điều kiện thật đạt 79.1) "
     "cho thấy trần này nằm ở Bridge, không ở CFM.",
     "<b>Điểm yếu</b>: chất lượng tiếng nói chưa vượt XTTS; độ giống giọng thấp hơn (SECS 0.68 so với 0.85–0.88). "
     "Định vị hợp lý: <i>gần ngang chất lượng, nhanh hơn, nhỏ hơn nhiều</i>.",
@@ -214,7 +223,7 @@ story.append(table([
      "subword → ký tự + thời lượng", "khối nhỏ hơn 5–7 lần, sinh Mel + giữ giọng", "<b>Phải trích UnitY2</b> là tiền lệ gần nhất"],
     ["Plug-and-play", "ComSpeech (phải train lại adaptor), S2ST-Omni (đổi TTS)", "<b>đổi front-end ASR+MT không train lại, có số</b> "
      "(17.08 → 22.41)", "<b>Còn đứng được</b> nếu phát biểu hẹp + có ablation"],
-    ["Nhẹ, nhanh", "T2U Seamless 170–287M; TransVIP 1.1B", "S2A ~41M, RTF 0.066–0.10", "<b>Đứng được</b>, phải báo cả tổng tham số ~0.9B"],
+    ["Nhẹ, nhanh", "T2U Seamless 170–287M; TransVIP 1.1B", "khối sinh ~41M, RTF 0.066–0.10", "<b>Đứng được</b>, phải báo cả tổng tham số ~0.9B"],
     ["S2ST Việt → Anh", "Hibiki-Zero-vi (cộng đồng, chưa bình duyệt); VinAI Translate (cascade)", "chưa thấy bài có bình duyệt so với "
      "Seamless và cascade nhân bản giọng", "<b>Đứng được</b> kèm “theo hiểu biết của chúng tôi”"],
     ["Adapter tiếng nói → NLLB đóng băng", "ZeroSwot, BLSP-KD (En→X, 1.5–3k giờ)", "Việt → Anh, KD từ đường chữ, 130 giờ ASR",
@@ -244,7 +253,7 @@ story.append(P("Các số khác nhau về ASR chấm và tập test, chỉ đọ
 story.append(P("6. Việc đã thử, việc tiếp theo và câu hỏi cho thầy", "h1"))
 story.append(table([
     ["Hướng", "Kết quả / mục tiêu", "Trạng thái"],
-    ["Fine-tune chung S2A (mở khóa CFM)", "val ASR-BLEU 23.55 < 24.61 bản gốc → giữ bản gốc", "đã thử, không giúp"],
+    ["Fine-tune chung Bridge + CFM (mở khóa CFM)", "val ASR-BLEU 23.55 < 24.61 bản gốc → giữ bản gốc", "đã thử, không giúp"],
     ["Tốc độ nói (length_scale 1.1 / 1.2)", "15.9–16.6, không hơn mốc", "đã thử, không giúp"],
     ["Đọc số thành chữ", "+0.3 đến +0.7, trong mức dao động; vô hại → bật cho bản cuối", "đã thử, giúp nhẹ"],
     ["Adapter bản 1 (học thẳng dịch, ~3k câu)", "S2TT test 13.21 so với đường chữ 20.01 → overfit", "ablation"],
@@ -256,7 +265,7 @@ story.append(table([
     ["#", "Thí nghiệm", "Bảo vệ điều gì", "Chi phí"],
     ["1", "Đánh giá đầy đủ: ~350 câu, 3 seed, Whisper-large-v3, paired bootstrap, UTMOS, trần audio thật (code xong)",
      "Mọi so sánh", "chỉ suy luận"],
-    ["2", "Ablation: S2A dùng trạng thái NLLB so với chỉ ký tự (cùng dữ liệu, cùng số bước)",
+    ["2", "Ablation: Bridge nhận trạng thái NLLB so với chỉ nhận ký tự (= TTS thường; cùng dữ liệu, cùng số bước)",
      "“Không chỉ là TTS nhận chữ” (UnitY: bỏ khối này −2.5)", "1 lần train Stage 2"],
     ["3", "Ma trận đổi front-end: chữ vàng, small+VinAI, large+NLLB, Seamless S2TT → vẽ ASR-BLEU theo S2TT",
      "Plug-and-play có số", "chỉ suy luận"],
@@ -268,7 +277,7 @@ story.append(P("Mục 1–3 là phần tối thiểu để chốt luận văn; m
 story.append(boxed(P(
     "<b>Câu hỏi 1:</b> Hệ hai lượt (sinh văn bản Anh bên trong, như SeamlessM4T/UnitY) có được chấp nhận cho đề tài không, "
     "hay bắt buộc không qua văn bản? Nếu bắt buộc → đi đường adapter bản 2 (val 19.10, gần ngang đường chữ).<br/>"
-    "<b>Câu hỏi 2:</b> Đóng góp chính nhấn vào <b>khối S2A nhẹ, gắn được nhiều front-end</b> (cần ablation #2 và ma trận #3), "
+    "<b>Câu hỏi 2:</b> Đóng góp chính nhấn vào <b>khối sinh tiếng nói nhẹ, gắn được nhiều front-end</b> (cần ablation #2 và ma trận #3), "
     "hay vào <b>adapter</b> (bối cảnh Việt → Anh mới, phương pháp không mới)?<br/>"
     "<b>Câu hỏi 3:</b> Đánh giá chủ quan (MOS nhỏ 10–15 người nghe) có cần cho luận văn không, hay UTMOS là đủ?", "box")))
 
