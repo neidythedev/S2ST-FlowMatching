@@ -87,7 +87,7 @@ case "${1:-status}" in
     add "S2A + chữ vàng (trần khâu tiếng nói)" s2a_gold
     [ ${#ARGS[@]} -gt 0 ] || { echo "❌ Chưa có kết quả nào trong $OUT"; exit 1; }
     pip install sacrebleu soundfile -q 2>/dev/null || true
-    python -u tools/rescore_s2st.py "${ARGS[@]}" --baseline "$BASE" --utmos --gt --out "$OUT/rescore" \
+    python -u tools/rescore_s2st.py "${ARGS[@]}" --baseline "$BASE" --utmos --blaser --gt --out "$OUT/rescore" \
       2>&1 | tee logs/rescore_full.log
     ;;
   status)
