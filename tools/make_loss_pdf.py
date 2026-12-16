@@ -213,7 +213,7 @@ story.append(ex(
     "Câu đích “the cat”. Ở vị trí 1, NLLB cho p(“the”) = 0.5 → −log 0.5 = 0.69; vị trí 2 p(“cat”) = 0.8 → 0.22. "
     "L_CE = (0.69 + 0.22) / 2 = <b>0.46</b>. Đoán chắc chắn đúng (p = 1) thì loss = 0."))
 story += B(["<b>Câu đích</b> = câu NLLB tự dịch từ lời chép Việt đúng (không phải câu người dịch) → đúng “giọng” NLLB, và dùng "
-            "được dữ liệu chỉ có lời chép Việt. <b>Bài học bản 1:</b> CE train xuống 0.14 mà val tụt → học thuộc ~3k câu."])
+            "được dữ liệu chỉ có lời chép Việt. <b>Bài học bản 1:</b> CE train xuống 0.14 mà val tụt → học thuộc (do lỗi nạp dữ liệu, chỉ có 600 cặp FLEURS)."])
 
 story.append(P("3.2 L_KD — học cả phân bố của “NLLB đọc chữ” (bản 2)", "h2"))
 story.append(code(

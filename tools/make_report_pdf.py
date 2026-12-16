@@ -16,7 +16,7 @@ def footer(canvas, doc):   # noqa: F811 — chân trang riêng cho bản báo c�
     canvas.saveState()
     canvas.setFont("Body", 7.5)
     canvas.setFillColor(MUTED)
-    canvas.drawString(18 * mm, 10 * mm, "S2ST Việt → Anh · Báo cáo tiến độ · cập nhật 13/12/2026")
+    canvas.drawString(18 * mm, 10 * mm, "S2ST Việt → Anh · Báo cáo tiến độ · cập nhật 16/12/2026")
     canvas.drawRightString(192 * mm, 10 * mm, f"Trang {doc.page}")
     canvas.restoreState()
 
@@ -32,7 +32,7 @@ story.append(boxed(P(
     "<b>Hệ đề xuất:</b> dịch nói Việt → Anh, giữ giọng người nói. Phần nhận dạng và dịch dùng mô hình pretrain đóng băng; "
     "phần <b>tự thiết kế và tự train</b> là một <b>khối sinh tiếng nói kiểu TTS</b> ~41M tham số: "
     "Bridge biến biểu diễn ngữ nghĩa câu Anh thành điều kiện âm học theo thời gian, CFM (flow matching) sinh phổ Mel.<br/><br/>"
-    "<b>Kết quả (350 câu):</b> với khối dịch mạnh, hệ đạt <b>ASR-BLEU 26.78 ± 0.17</b>, <b>ngang SeamlessM4T-v2</b> (26.94) và "
+    "<b>Kết quả (350 câu):</b> với khối dịch mạnh, hệ đạt <b>ASR-BLEU 26.78 ± 0.17</b>, <b>gần bằng SeamlessM4T-v2</b> (26.94) và "
     "kém cascade mạnh nhất (29.46) 2.7 BLEU; nhanh hơn cascade đó ~2.6 lần (RTF 0.095 so với 0.248). Khối sinh tiếng nói nhỏ hơn "
     "XTTS ~8 lần. Đổi khối dịch <b>không cần train lại</b> khối sinh tiếng nói (22.27 → 26.78).<br/><br/>"
     "<b>Điểm yếu đo được:</b> độ tự nhiên thấp (UTMOS 1.28 so với XTTS 3.43, audio thật 2.52) và giọng giống nguồn kém hơn "
@@ -45,7 +45,7 @@ story += B([
     "<b>Mình làm gì:</b> khối sinh tiếng nói kiểu TTS ~41M tham số, nhận câu Anh kèm trạng thái ngữ nghĩa của mô hình dịch và nói ra "
     "tiếng Anh bằng giọng người nói Việt.",
     "<b>Tốt tới đâu:</b> cùng khối dịch, khối sinh tiếng nói + Vocos (~54M) đạt <b>22.27</b>, kém XTTS (~467M) 24.13 "
-    "(−1.86, có ý nghĩa thống kê), <b>hơn F5-TTS</b> (~336M) 20.72, nhanh hơn XTTS ~3.4 lần. Dịch mạnh: ngang SeamlessM4T-v2.",
+    "(−1.86, có ý nghĩa thống kê), <b>hơn F5-TTS</b> (~336M) 20.72, nhanh hơn XTTS ~3.4 lần. Dịch mạnh: gần bằng SeamlessM4T-v2.",
     "<b>Còn yếu ở đâu:</b> khâu tiếng nói làm mất ~2–3 BLEU (XTTS mất ~0.2); <b>độ tự nhiên thấp</b> (UTMOS 1.28) và SECS 0.69 "
     "so với 0.85. Với câu Anh đúng 100% (chữ vàng) hệ đạt 79.6, audio thật 92.7 → khâu tiếng nói còn mất ~13 BLEU dù câu đúng; "
     "các núm chỉ-suy-luận (tốc độ nói, đọc số) chỉ giúp trong mức dao động.",
@@ -204,7 +204,7 @@ story.append(P("Đọc kết quả", "h2"))
 story += B([
     "<b>Khâu tiếng nói kém XTTS 1.86 BLEU, có ý nghĩa thống kê</b> (CI không chứa 0). Cùng câu dịch, XTTS mất ~0.2 BLEU, mình mất "
     "~2.0 (dịch nhẹ) và ~3.0 (dịch mạnh). Bù lại: nhỏ hơn ~8 lần, nhanh hơn ~3.4 lần, và <b>hơn F5-TTS</b>.",
-    "<b>Khối dịch mạnh: ngang SeamlessM4T-v2 về ASR-BLEU</b> (26.78 so với 26.94, CI gần như trùng), nhưng thấp hơn về nghĩa "
+    "<b>Khối dịch mạnh: ASR-BLEU gần bằng SeamlessM4T-v2</b> (26.78 so với 26.94, CI gần như trùng; chưa kiểm định trực tiếp từng cặp), nhưng thấp hơn về nghĩa "
     "(BLASER 3.84 so với 4.05) và độ tự nhiên. Kém cascade mạnh 2.7 BLEU dù câu dịch tốt ngang (S2TT 29.8 so với 29.7) → toàn bộ "
     "khoảng cách nằm ở khâu tiếng nói.",
     "<b>Plug-and-play có số:</b> đổi khối dịch nhẹ → mạnh, không train lại, ASR-BLEU tăng 22.27 → 26.78 (+4.5), bám theo S2TT (+5.5).",
@@ -273,10 +273,12 @@ story.append(table([
     ["Fine-tune chung Bridge + CFM (mở khóa CFM)", "val ASR-BLEU 23.55 < 24.61 bản gốc → giữ bản gốc", "đã thử, không giúp"],
     ["Tốc độ nói (length_scale 1.1 / 1.2)", "15.9–16.6, không hơn mốc", "đã thử, không giúp"],
     ["Đọc số thành chữ", "+0.3 đến +0.7, trong mức dao động; vô hại → bật cho bản cuối", "đã thử, giúp nhẹ"],
-    ["Adapter bản 1 (học thẳng dịch, ~3k câu)", "S2TT test 13.21 so với đường chữ 20.01 → overfit", "ablation"],
+    ["Adapter bản 1 (học thẳng dịch, 600 cặp FLEURS + cv27)", "S2TT test 13.21 so với đường chữ 20.01 → overfit", "ablation"],
     ["Adapter bản 2 (chưng cất từ đường chữ, 130 giờ ASR Việt)", "S2TT test <b>16.85</b> [11.7–21.5] so với đường chữ 20.01 (−3.2; bản 1 −6.8). Trên 350 câu: S2TT 18.28 so với 24.24, ASR-BLEU 16.79 so với 22.27. Ngang mức tài liệu: "
-     "BLSP-KD với ~3k giờ vẫn kém cascade 1.6–2.8; mình chỉ 130 giờ. Giữ được tên riêng (Springboks) mà đường chữ làm mất",
+     "BLSP-KD với ~3k giờ vẫn kém cascade 1.6–2.8; mình chỉ 130 giờ. Giữ được tên riêng (Springboks) mà đường chữ làm mất. <b>Lưu ý:</b> lỗi nạp dữ liệu khiến cả hai bản chỉ dùng 600 cặp FLEURS; đã sửa, chưa train lại",
      "xong: nhánh phụ"],
+    ["<b>Dịch bằng flow matching</b> trong không gian vector nghĩa (audio Việt → vector nghĩa Anh)", "Ý tưởng gần nhất: ELF-S2T (2026, chỉ ra chữ). Mốc phải vượt: 18.28 (adapter, 350 câu)",
+     "code xong, chưa có kết quả"],
 ], [52, 92, 30]))
 story.append(P("Thí nghiệm tiếp theo, xếp theo sức nặng bằng chứng", "h2"))
 story.append(table([
