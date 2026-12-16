@@ -84,7 +84,8 @@ story.append(P("Lúc dùng (suy luận): đi theo vận tốc 32 bước", "h2")
 story.append(code(
     "x ← nhiễu ~ N(0, 0.667²)            (nhiệt độ 0.667: bắt đầu gần “giữa” hơn → đọc rõ, ít lạ)\n"
     "lặp k = 0 … 31:   t_k = k / 32\n"
-    "                  x ← x + (1/32) · CFM( x, t_k, c, s )        (phương pháp Euler giải ODE)\n"
+    "                  x_giữa = x + (1/64) · CFM( x, t_k, c, s )          (đi thử nửa bước)\n"
+    "                  x ← x + (1/32) · CFM( x_giữa, t_k + 1/64, c, s )   (phương pháp trung điểm)\n"
     "Mel = x   →  Vocos  →  audio"))
 story.append(ex(
     "Tiếp ví dụ: x = −0.5 (t = 0). Nếu CFM luôn đoán đúng 2.5 thì sau 32 bước: −0.5 + 32 × (2.5/32) = <b>2.0</b> = Mel thật."))

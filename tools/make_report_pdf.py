@@ -97,7 +97,7 @@ story.append(code(
     "1. audio Việt ──PhoWhisper──► lời chép Việt ──NLLB / VinAI──► câu Anh\n"
     "2. NLLB decoder chạy ép trên câu Anh ──► vector ngữ nghĩa h (1024 chiều/token) ──► tách thành chuỗi KÝ TỰ\n"
     "3. giọng s = spk_encoder( encoder PhoWhisper(audio Việt) )                         (vector 192 chiều)\n"
-    "4. BRIDGE: ký tự ──Transformer──► μ (mỗi ký tự 1 vector) ──DurationPredictor(μ, s)──► d̂ (số frame mỗi ký tự)\n"
+    "4. BRIDGE: ký tự ──Transformer──► H ──Linear──► μ (mỗi ký tự 1 vector);  DurationPredictor(H, s) ──► d̂ (số frame)\n"
     "           ──kéo dài μ theo d̂──► refiner (conv) ──► điều kiện c [512 × T]\n"
     "5. CFM: x0 ~ N(0, 0.667²) ──giải ODE 32 bước theo v_θ(x_t, t, c, s)──► Mel [100 × T]\n"
     "6. Vocos: Mel ──► audio Anh 24 kHz"))
