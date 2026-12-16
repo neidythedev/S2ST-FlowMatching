@@ -713,7 +713,8 @@ class HFEnViSpeechPipeline:
     ROWS_PER_SHARD = 6000          # cv27: 522k dòng / 87 shard
 
     def __init__(self, repo="huybik/en-vi-speech", source="cv27", shards=10, max_sec=30.0, min_sec=1.0,
-                 shuffle_buffer=2000, seed=0, prefetch=512, name=None, split="train", loop=True, audio_lang="en"):
+                 shuffle_buffer=2000, seed=0, prefetch=512, name=None, split="train", loop=True, audio_lang="en",
+                 shard_start=0):
         self.repo, self.source, self.shards = repo, source, int(shards)
         # audio_lang = "en": audio Anh THẬT (mặc định) | "vi": audio Việt TỔNG HỢP (cùng âm sắc, dùng cho adapter)
         self.audio_col, self.dur_col = f"{audio_lang}_audio", f"{audio_lang}_duration_s"
@@ -721,7 +722,7 @@ class HFEnViSpeechPipeline:
         self.shuffle_buffer, self.seed = int(shuffle_buffer), int(seed)
         self.split, self.loop = split, bool(loop)       # validation: 1 shard, KHÔNG xáo, không lặp (đánh giá cố định)
         self.name = name or f"{repo}:{source}x{shards}" + ("" if split == "train" else f"[{split}]")
-        self.files = [f"data/{split}/{source}-{i:05d}.parquet" for i in range(self.shards)]
+        self.files = [f"data/{split}/{source}-{i:05d}.parquet" for i in range(int(shard_start), int(shard_start) + self.shards)]
         self.n_rows_hint = self.ROWS_PER_SHARD * self.shards
         self.n_skipped_long = 0
         self.n_decode_errors = 0

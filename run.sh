@@ -66,7 +66,11 @@ case "$ACTION" in
         fi
 
         # 4. Khởi chạy ngầm độc lập (detached background)
-        if [[ "$EXP_NAME" == *"adapter"* ]]; then
+        if [[ "$EXP_NAME" == *"latent_flow"* ]]; then
+            # Dịch bằng flow matching trong không gian vector nghĩa, VD: latent_flow, latent_flow_of (overfit)
+            SCRIPT="train_latent_flow.py"
+            CONFIG="configs/latent_flow.yaml"
+        elif [[ "$EXP_NAME" == *"adapter"* ]]; then
             # Adapter âm thanh Việt -> embedding NLLB (bước 1 hướng two-pass), VD: adapter_nllb
             SCRIPT="train_adapter.py"
             CONFIG="configs/adapter_nllb.yaml"

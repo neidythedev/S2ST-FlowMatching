@@ -1,0 +1,48 @@
+# ==============================================================================
+# DỊCH BẰNG FLOW MATCHING: audio Việt -> vector nghĩa câu Anh -> chữ Anh (train_latent_flow.py)
+# Điểm dừng 1: python train_latent_flow.py --check-latent
+# Điểm dừng 2: bash run.sh start latent_flow_of --fresh --overfit 2000
+# Điểm dừng 3: bash run.sh start latent_flow --fresh     (mốc 350 câu test: adapter 18.28 | đường chữ Việt 24.24)
+# ==============================================================================
+model:
+  whisper_model: "vinai/PhoWhisper-small"             # đóng băng
+  nllb_model: "facebook/nllb-200-distilled-600M"      # đóng băng: chỉ cho không gian vector đích + bảng token
+  dim: 768
+  layers: 12
+  heads: 12
+  dropout: 0.1
+  max_len: 96                # số token Anh tối đa (kể cả </s>); câu dài hơn bị bỏ lúc train
+
+data:
+  max_audio_sec: 20.0
+  cv27_weight: 0.70          # huybik/en-vi-speech: audio Việt TỔNG HỢP + câu Anh thật
+  cv27_shards: 20            # ~120 nghìn cặp (ELF-S2T dùng 127 nghìn cặp); tối đa 87
+  cv27_workers: 4
+  asr_weight: 0.25           # giọng Việt THẬT, câu Anh = NLLB dịch lời chép
+  asr_sources:
+    - "doof-ferb/vlsp2020_vinai_100h"
+    - "doof-ferb/fpt_fosd"
+  fleurs_weight: 0.05        # giọng Việt THẬT + câu Anh thật
+  fleurs_pairs: 20000        # lấy hết FLEURS train (mặc định của bộ nạp chỉ 600 cặp)
+
+training:
+  steps: 60000
+  batch_size: 64
+  learning_rate: 3.0e-4
+  warmup_steps: 1000
+  weight_decay: 0.0
+  ema: 0.9995
+  token_weight: 1.0
+  cond_drop: 0.1             # bỏ điều kiện 10% để dùng guidance
+  text_cond_prob: 0.3        # 30% batch dùng chữ Việt thay audio (học dịch dễ hơn; suy luận chỉ dùng audio)
+  time_masks: 2
+  time_mask_frac: 0.1
+  log_every: 50
+  eval_every: 2000
+  val_n: 128
+  sync_drive: true
+  seed: 0
+
+sampling:
+  steps: 32
+  guidance: 2.0

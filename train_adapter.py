@@ -278,7 +278,7 @@ class AdapterData:
 
     def __init__(self, cfg, max_sec):
         self.fleurs = RealStreamingSpeechPipeline(split="train", max_sec=max_sec, src_lang="vi_vn", tgt_lang="en_us",
-                                                  skip_long=True)
+                                                  skip_long=True, max_pairs=int(cfg.get("fleurs_pairs", 20000)))   # thiếu max_pairs -> chỉ 600 cặp
         wc, wa = float(cfg.get("cv27_weight", 0.0)), float(cfg.get("asr_weight", 0.0))
         self.cv27 = None
         if wc > 0:
