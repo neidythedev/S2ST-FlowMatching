@@ -106,9 +106,9 @@ story.append(code(
     "Câu Anh \"hi\"  →  đơn vị ký tự:   [LẶNG, h, i, LẶNG]                N = 4\n"
     "Mỗi đơn vị n:   e_n = [ h_j (1024 số, token NLLB chứa ký tự đó) ; id ký tự ]\n\n"
     "a_n = W_src · h_j  +  Emb[id_n]  +  vị_trí_n                  [512]       W_src: 512 × 1024\n"
-    "H   = Transformer( a_1 … a_N )   (4 lớp, mỗi ký tự nhìn cả câu) [N × 512]\n"
-    "μ_n = W_mu · H_n                                              [512]       (vector của ký tự n)\n"
-    "log d'_n = DurationPredictor( H, s )                           1 số / ký tự\n\n"
+    "z   = Transformer( a_1 … a_N )   (4 lớp, mỗi ký tự nhìn cả câu) [N × 512]\n"
+    "μ_n = W_mu · z_n                                              [512]       (vector của ký tự n)\n"
+    "log d'_n = DurationPredictor( z, s )                           1 số / ký tự\n\n"
     "KÉO DÀI theo thời lượng d (train: d thật; suy luận: d'):\n"
     "   d = [3, 5, 7, 2]   →   T = 17 frame\n"
     "   U = [ μ1 μ1 μ1 | μ2 μ2 μ2 μ2 μ2 | μ3 × 7 | μ4 μ4 ]              [512 × 17]\n"
@@ -157,7 +157,7 @@ story += B(["<b>Ý nghĩa:</b> c* là đặc trưng trừu tượng của PhoWhi
 story.append(P("2.4 L_dur (×0.1) — mỗi ký tự kéo dài bao nhiêu frame", "h2"))
 story.append(code(
     "Đáp án:    ℓ_n = log( max(d_n, 1) )        d_n từ forced alignment wav2vec2 trên audio Anh\n"
-    "Dự đoán:   log d'_n = DurationPredictor( H, s )_n\n"
+    "Dự đoán:   log d'_n = DurationPredictor( z, s )_n\n"
     "L_dur = Σ_n k_n · ( log d'_n − ℓ_n )²  /  Σ_n k_n          k_n = 1 nếu ký tự thật, 0 nếu đệm\n\n"
     "Suy luận:  d'_n = max(1, exp(log d'_n)) × length_scale  → làm tròn → kéo dài μ"))
 story.append(ex(

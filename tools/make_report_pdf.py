@@ -9,6 +9,10 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 # Lấy phần khai báo font / kiểu / hàm tiện ích của make_overview_pdf.py (trước khi nó dựng nội dung)
 exec(open(os.path.join(_HERE, "make_overview_pdf.py"), encoding="utf-8").read().split("\nstory = []")[0])
 
+import sys  # noqa: E402
+sys.path.insert(0, _HERE)
+from so_do import so_do_ben_trong, so_do_tong_the, so_do_train  # noqa: E402
+
 OUT = os.path.join(os.path.dirname(_HERE), "docs", "BAO_CAO_THAY.pdf")
 
 
@@ -16,7 +20,7 @@ def footer(canvas, doc):   # noqa: F811 — chân trang riêng cho bản báo c�
     canvas.saveState()
     canvas.setFont("Body", 7.5)
     canvas.setFillColor(MUTED)
-    canvas.drawString(18 * mm, 10 * mm, "S2ST Việt → Anh · Báo cáo tiến độ · cập nhật 16/12/2026")
+    canvas.drawString(18 * mm, 10 * mm, "S2ST Việt → Anh · Báo cáo tiến độ · cập nhật 17/12/2026")
     canvas.drawRightString(192 * mm, 10 * mm, f"Trang {doc.page}")
     canvas.restoreState()
 
@@ -53,6 +57,7 @@ story += B([
 
 # ---------------------------------------------------------------- 2
 story.append(P("2. Kiến trúc hiện tại", "h1"))
+story.append(P("Sơ đồ đầy đủ kèm kích thước vào/ra và bảng ký hiệu: Phụ lục, trang 8–10.", "small"))
 story.append(code(
     "audio Việt 16 kHz\n"
     "   │\n"
@@ -97,7 +102,7 @@ story.append(code(
     "1. audio Việt ──PhoWhisper──► lời chép Việt ──NLLB / VinAI──► câu Anh\n"
     "2. NLLB decoder chạy ép trên câu Anh ──► vector ngữ nghĩa h (1024 chiều/token) ──► tách thành chuỗi KÝ TỰ\n"
     "3. giọng s = spk_encoder( encoder PhoWhisper(audio Việt) )                         (vector 192 chiều)\n"
-    "4. BRIDGE: ký tự ──Transformer──► H ──Linear──► μ (mỗi ký tự 1 vector);  DurationPredictor(H, s) ──► d̂ (số frame)\n"
+    "4. BRIDGE: ký tự ──Transformer──► z ──Linear──► μ (mỗi ký tự 1 vector);  DurationPredictor(z, s) ──► d̂ (số frame)\n"
     "           ──kéo dài μ theo d̂──► refiner (conv) ──► điều kiện c [512 × T]\n"
     "5. CFM: x0 ~ N(0, 0.667²) ──giải ODE 32 bước theo v_θ(x_t, t, c, s)──► Mel [100 × T]\n"
     "6. Vocos: Mel ──► audio Anh 24 kHz"))
@@ -301,6 +306,35 @@ story.append(boxed(P(
     "<b>Câu hỏi 2:</b> Đóng góp chính nhấn vào <b>khối sinh tiếng nói nhẹ, gắn được nhiều front-end</b> (cần ablation #2 và ma trận #3), "
     "hay vào <b>adapter</b> (bối cảnh Việt → Anh mới, phương pháp không mới)?<br/>"
     "<b>Câu hỏi 3:</b> Đánh giá chủ quan (MOS nhỏ 10–15 người nghe) có cần cho luận văn không, hay UTMOS là đủ?", "box")))
+
+# ---------------------------------------------------------------- Phụ lục: sơ đồ
+RONG = 174 * mm
+CHU_THICH = "Tím = phần tự train. Xám = mô hình có sẵn (đóng băng) hoặc dữ liệu vào/ra. N = số đơn vị ký tự, T = số frame Mel (~94 frame/giây)."
+story.append(PageBreak())
+story.append(P("Phụ lục A. Toàn hệ lúc chạy thật", "h1"))
+story.append(P("Nhánh trái quyết định <b>nói gì</b>, nhánh phải quyết định <b>giọng ai</b>. " + CHU_THICH, "small"))
+story.append(so_do_tong_the(RONG))
+story.append(PageBreak())
+story.append(P("Phụ lục B. Bên trong Bridge và CFM", "h1"))
+story.append(P("Bridge biến h (theo ký tự) thành c (theo thời gian); CFM biến c thành phổ Mel. Riêng trong hình này, tím = khối xử lý, "
+               "xám = dữ liệu vào/ra. Hình vẽ lúc chạy thật; lúc train, μ được kéo dài theo thời lượng thật d thay cho thời lượng dự đoán.", "small"))
+story.append(so_do_ben_trong(RONG))
+story.append(PageBreak())
+story.append(P("Phụ lục C. Train Stage 2: đáp án và các loss", "h1"))
+story.append(P("Hàng trên là <b>đáp án</b> lấy từ audio Anh thật, hàng dưới là <b>dự đoán</b>, ô vàng là loss so hai bên. Lúc train, d còn được "
+               "dùng để kéo dài μ. Stage 1 không cần Bridge: đưa thẳng c* và s vào CFM, chỉ có L_CFM.", "small"))
+story.append(so_do_train(RONG))
+story.append(Spacer(1, 6))
+story.append(table([
+    ["Ký hiệu", "Là gì", "Kích thước", "Có lúc nào"],
+    ["H", "Đặc trưng âm thanh: PhoWhisper encoder nghe audio", "~50 vector/giây × 768", "luôn có"],
+    ["h", "Vector nghĩa: NLLB đọc câu, đã chia theo ký tự", "N × 1024", "luôn có"],
+    ["z, μ", "Đầu ra Transformer của Bridge; âm trung bình của từng ký tự", "N × 512", "luôn có"],
+    ["d  /  d (có mũ)", "Số frame thật của mỗi ký tự  /  số frame Bridge tự đoán", "N", "chỉ lúc train  /  luôn có"],
+    ["s", "Vector giọng: lúc train từ audio Anh đích, lúc chạy từ audio Việt", "192", "luôn có"],
+    ["c  /  c*", "Điều kiện âm học Bridge đoán từ chữ  /  đáp án lấy từ audio Anh thật", "512 × T", "luôn có  /  chỉ lúc train"],
+    ["x0, x1, v", "Nhiễu ban đầu, phổ Mel, vận tốc CFM đoán (đáp án x1 − x0)", "100 × T", "luôn có"],
+], [30, 80, 32, 32]))
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 doc = SimpleDocTemplate(OUT, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm,
