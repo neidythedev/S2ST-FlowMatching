@@ -1701,16 +1701,28 @@ def main():
     whisper_id = cfg["model"]["whisper_model"]
     feat_extractor = None
     whisper_enc = None
-    try:
-        from transformers import WhisperFeatureExtractor, WhisperModel
-        print(f"⏳ Đang nạp Whisper Feature Extractor & Encoder ({whisper_id})...")
-        feat_extractor = WhisperFeatureExtractor.from_pretrained(whisper_id)
-        whisper_enc = WhisperModel.from_pretrained(whisper_id).encoder.eval().to(device=device, dtype=dtype)
-        for p in whisper_enc.parameters():
-            p.requires_grad = False
-        print("✓ Whisper Encoder đã được đóng băng (Frozen) an toàn!")
-    except Exception as e:
-        print(f"[Whisper Warning] Chưa thể nạp transformers ({e}). Sẽ dùng đặc trưng mô phỏng.")
+    whisper_err = None
+    for lan in range(1, 4):      # lỗi mạng / Hugging Face thường thoáng qua -> thử lại; lỗi thật thì báo NGAY, không đợi tới lúc train
+        try:
+            from transformers import WhisperFeatureExtractor, WhisperModel
+            print(f"⏳ Đang nạp Whisper Feature Extractor & Encoder ({whisper_id})...")
+            feat_extractor = WhisperFeatureExtractor.from_pretrained(whisper_id)
+            whisper_enc = WhisperModel.from_pretrained(whisper_id).encoder.eval().to(device=device, dtype=dtype)
+            for p in whisper_enc.parameters():
+                p.requires_grad = False
+            print("✓ Whisper Encoder đã được đóng băng (Frozen) an toàn!")
+            whisper_err = None
+            break
+        except Exception as e:
+            whisper_err, feat_extractor, whisper_enc = e, None, None
+            print(f"[Whisper Warning] Lần {lan}/3 không nạp được {whisper_id}: {type(e).__name__}: {e}")
+            if args.smoke_test:
+                break
+            if lan < 3:
+                time.sleep(10)
+    if whisper_err is not None and not args.smoke_test:
+        raise RuntimeError(f"Không nạp được Whisper encoder {whisper_id} sau 3 lần thử "
+                           f"({type(whisper_err).__name__}: {whisper_err})") from whisper_err
 
     # 1b. Nguồn NGỮ NGHĨA (tùy chọn): trạng thái ẩn decoder dịch NLLB thay cho latent PhoWhisper làm đầu vào Bridge
     sem_cfg = cfg["model"].get("semantic") or {}
